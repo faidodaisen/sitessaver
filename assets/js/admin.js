@@ -1319,6 +1319,7 @@
             formData.append('chunk', file.slice(start, end));
             formData.append('chunk_index', currentChunk);
             formData.append('total_chunks', totalChunks);
+            formData.append('total_size', file.size);
             formData.append('filename', file.name);
             formData.append('upload_id', uploadId);
 
@@ -1339,8 +1340,7 @@
                         var data = (res && res.data) || {};
                         // Out-of-order: the server tells us where it is.
                         if (typeof data.next_index === 'number') {
-                            currentChunk = data.next_index;
-                            sendNextChunk();
+                            goToChunk(data.next_index);
                             return;
                         }
                         failUpload(normalizeError(data, 'upload_failed'));
@@ -1350,8 +1350,7 @@
                     if (cancelled || status === 'abort') return;
                     var body = xhr.responseJSON;
                     if (xhr.status === 409 && body && body.data && typeof body.data.next_index === 'number') {
-                        currentChunk = body.data.next_index;
-                        sendNextChunk();
+                        goToChunk(body.data.next_index);
                         return;
                     }
                     // A real answer from our own code (validation, disk
@@ -1375,9 +1374,64 @@
                 startRestoration(data.assembled_file);
                 return;
             }
+            if (data.assembling) {
+                finishUpload();
+                return;
+            }
             currentChunk = typeof data.next_index === 'number' ? data.next_index : currentChunk + 1;
             sitessaverModal.setProgress(Math.min(99, Math.round((currentChunk / totalChunks) * 100)), 'Uploading');
+            goToChunk(currentChunk);
+        }
+
+        // Every chunk is on the server: it only has to join them.
+        function goToChunk(index) {
+            currentChunk = index;
+            if (currentChunk >= totalChunks) {
+                finishUpload();
+                return;
+            }
             sendNextChunk();
+        }
+
+        // A large backup takes the server more than one request to join;
+        // keep asking until it is ready.
+        function finishUpload() {
+            if (cancelled) return;
+            sitessaverModal.setProgress(99, 'Preparing the backup');
+            activeXhr = $.ajax({
+                url: SS.ajaxUrl,
+                type: 'POST',
+                data: { action: 'sitessaver_upload_finish', nonce: SS.nonce, upload_id: uploadId },
+                dataType: 'json',
+                timeout: 180000,
+                success: function (res) {
+                    if (cancelled) return;
+                    var data = (res && res.data) || {};
+                    if (res && res.success) {
+                        attempt = 0;
+                        if (data.assembled && data.assembled_file) {
+                            afterChunk(data);
+                        } else {
+                            setTimeout(finishUpload, 1000);
+                        }
+                        return;
+                    }
+                    failUpload(normalizeError(data, 'upload_failed'));
+                },
+                error: function (xhr, status) {
+                    if (cancelled || status === 'abort') return;
+                    var body = xhr.responseJSON;
+                    if (xhr.status === 409 && body && body.data && typeof body.data.next_index === 'number' && body.data.next_index < totalChunks) {
+                        goToChunk(body.data.next_index);
+                        return;
+                    }
+                    if (body && body.data && body.data.title) {
+                        failUpload(normalizeError(body.data));
+                        return;
+                    }
+                    retryChunk(errorFromXhr(xhr, status, 'joining the upload'));
+                }
+            });
         }
 
         // Network blip or a gateway error: ask the server where the upload
@@ -1402,12 +1456,11 @@
                         afterChunk({ assembled: true, assembled_file: st.assembled_file });
                         return;
                     }
-                    currentChunk = st.received;
-                    sendNextChunk();
+                    goToChunk(st.received);
                 }, function () {
                     // Status unreachable too. Resend the same chunk;
                     // the server ignores it if it already has it.
-                    sendNextChunk();
+                    goToChunk(currentChunk);
                 });
             }, wait);
         }
