@@ -1021,10 +1021,11 @@ final class Import {
             // WordPress.com / Atomic
             'wpcomsh', 'wpcomsh-loader.php',
         ]);
-        $skip = [];
+        $skip   = [];
+        $mu_dir = sitessaver_site_areas()['mu-plugins'];
         foreach ($known as $entry) {
             $entry = (string) $entry;
-            if ($entry !== '' && !file_exists(WPMU_PLUGIN_DIR . '/' . $entry)) {
+            if ($entry !== '' && !file_exists($mu_dir . '/' . $entry)) {
                 $skip[] = $entry;
             }
         }

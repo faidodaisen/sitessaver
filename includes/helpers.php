@@ -74,8 +74,22 @@ function sitessaver_temp_dir(): string {
  */
 function sitessaver_storage_display_path(): string {
     $dir  = wp_normalize_path(sitessaver_storage_root());
-    $root = trailingslashit(wp_normalize_path(ABSPATH));
-    return (str_starts_with($dir . '/', $root) ? substr($dir, strlen($root)) : $dir) . '/';
+    $root = wp_normalize_path(sitessaver_wordpress_root());
+    return (sitessaver_path_within($dir, $root, false) ? substr($dir, strlen(rtrim($root, '/')) + 1) : $dir) . '/';
+}
+
+/**
+ * Full URL of the storage folder, or null when the folder is not inside
+ * wp-content and so has no URL. A sibling such as wp-content-backups is not
+ * inside wp-content: folders are compared by whole names.
+ */
+function sitessaver_storage_url(): ?string {
+    $dir     = rtrim(wp_normalize_path(sitessaver_storage_root()), '/');
+    $content = rtrim(wp_normalize_path(WP_CONTENT_DIR), '/');
+    if (!sitessaver_path_within($dir, $content, false)) {
+        return null;
+    }
+    return rtrim(content_url(substr($dir, strlen($content))), '/');
 }
 
 /**
@@ -83,12 +97,36 @@ function sitessaver_storage_display_path(): string {
  * the folder is not inside wp-content and so has no URL.
  */
 function sitessaver_storage_url_path(): ?string {
-    $dir     = wp_normalize_path(sitessaver_storage_root());
-    $content = untrailingslashit(wp_normalize_path(WP_CONTENT_DIR));
-    if (!str_starts_with($dir . '/', $content . '/')) {
+    $url = sitessaver_storage_url();
+    if ($url === null) {
         return null;
     }
-    return '/' . trim(wp_make_link_relative(content_url(substr($dir, strlen($content)))), '/') . '/';
+    return '/' . trim(wp_make_link_relative($url), '/') . '/';
+}
+
+/**
+ * Is $path the folder $root itself or somewhere inside it?
+ *
+ * Folders are compared by whole names, so /site/wp-content-backups is not
+ * inside /site/wp-content. Backslashes count as slashes, and on Windows the
+ * comparison ignores case like the file system does.
+ *
+ * @param bool $allow_same Whether $path equal to $root counts as inside.
+ */
+function sitessaver_path_within(string $path, string $root, bool $allow_same = true): bool {
+    $p = rtrim(str_replace('\\', '/', $path), '/') . '/';
+    $r = rtrim(str_replace('\\', '/', $root), '/') . '/';
+    if ($r === '/' && $root === '') {
+        return false;
+    }
+    if (DIRECTORY_SEPARATOR === '\\') {
+        $p = strtolower($p);
+        $r = strtolower($r);
+    }
+    if ($p === $r) {
+        return $allow_same;
+    }
+    return str_starts_with($p, $r);
 }
 
 /**
@@ -105,6 +143,11 @@ function sitessaver_site_areas(): array {
         'themes'     => (string) get_theme_root(),
         'mu-plugins' => WPMU_PLUGIN_DIR,
     ];
+}
+
+/** The WordPress folder (where wp-load.php is), for display and the WP-CLI hint. */
+function sitessaver_wordpress_root(): string {
+    return rtrim(ABSPATH, '/\\');
 }
 
 /** Folder name of the running SitesSaver inside the plugins folder. */
@@ -424,16 +467,16 @@ function sitessaver_storage_exposure_info(): ?array {
 function sitessaver_storage_probe(): array {
     $info = ['state' => 'unknown', 'server' => '', 'checked' => time()];
 
-    $dir     = sitessaver_storage_root();
-    $content = wp_normalize_path(WP_CONTENT_DIR);
-    if (str_starts_with(wp_normalize_path($dir), $content)) {
+    $dir  = sitessaver_storage_root();
+    $base = sitessaver_storage_url();
+    if ($base !== null) {
         wp_mkdir_p($dir);
         sitessaver_protect_directory($dir);
 
         $name  = 'sitessaver-probe-' . wp_generate_password(16, false) . '.txt';
         $token = wp_generate_password(24, false);
         if (@file_put_contents($dir . '/' . $name, $token) !== false) {
-            $url = content_url(substr(wp_normalize_path($dir), strlen($content))) . '/' . $name;
+            $url = $base . '/' . $name;
             $res = wp_remote_get($url, ['timeout' => 8, 'sslverify' => sitessaver_loopback_sslverify(), 'redirection' => 0]);
             @unlink($dir . '/' . $name);
 
@@ -617,12 +660,9 @@ function sitessaver_remove_scoped_temp(string $tmp, string $scope_dir): void {
         return;
     }
 
-    $real_tmp   = rtrim($real_tmp, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
-    $real_scope = rtrim($real_scope, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
-
     // Refuse to delete anything outside the temp dir, and refuse to nuke
     // the temp dir itself.
-    if ($real_scope === $real_tmp || !str_starts_with($real_scope, $real_tmp)) {
+    if (!sitessaver_path_within($real_scope, $real_tmp, false)) {
         return;
     }
 
@@ -684,8 +724,7 @@ function sitessaver_resolve_backup_path(string $file): ?string {
         return null;
     }
 
-    $real_dir .= DIRECTORY_SEPARATOR;
-    if (!str_starts_with($real_path . DIRECTORY_SEPARATOR, $real_dir)) {
+    if (!sitessaver_path_within($real_path, $real_dir, false) || !is_file($real_path)) {
         return null;
     }
 
