@@ -1199,7 +1199,7 @@ final class Ajax {
             wp_send_json_error(['message' => __('Permission denied.', 'sitessaver')], 403);
         }
 
-        $upload_id = sanitize_key(wp_unslash($_POST['upload_id'] ?? ''));
+        $upload_id = $this->posted_upload_id();
         if (!Chunk_Store::valid_id($upload_id)) {
             wp_send_json_error(Errors::payload('upload_page_outdated', 'Invalid upload ID.'), 400);
         }
@@ -1288,6 +1288,17 @@ final class Ajax {
     }
 
     /**
+     * The upload id from the request, or '' when it is not exactly a valid
+     * id. Nothing is stripped to make it fit: an id that sanitize_key()
+     * would change (dots, slashes, '://', capitals) is refused.
+     */
+    private function posted_upload_id(): string {
+        $raw = isset($_POST['upload_id']) ? sanitize_text_field(wp_unslash($_POST['upload_id'])) : '';
+        $id  = sanitize_key($raw);
+        return ($id === $raw && Chunk_Store::valid_id($id)) ? $id : '';
+    }
+
+    /**
      * Carry on joining an upload whose chunks are all in. The browser calls
      * this after a reply that said "assembling".
      */
@@ -1299,7 +1310,7 @@ final class Ajax {
             wp_send_json_error(['message' => __('Permission denied.', 'sitessaver')], 403);
         }
 
-        $upload_id = sanitize_key(wp_unslash($_POST['upload_id'] ?? ''));
+        $upload_id = $this->posted_upload_id();
         $store     = Chunk_Store::valid_id($upload_id) ? Chunk_Store::open($upload_id, false) : null;
         if ($store === null) {
             wp_send_json_error(Errors::payload('upload_interrupted', 'Unknown upload ' . $upload_id), 400);
@@ -1379,7 +1390,7 @@ final class Ajax {
             wp_send_json_error(['message' => __('Permission denied.', 'sitessaver')], 403);
         }
 
-        $upload_id = sanitize_key(wp_unslash($_POST['upload_id'] ?? ''));
+        $upload_id = $this->posted_upload_id();
         if (!Chunk_Store::valid_id($upload_id)) {
             wp_send_json_error(Errors::payload('upload_page_outdated', 'Invalid upload ID.'), 400);
         }
@@ -1405,7 +1416,7 @@ final class Ajax {
             wp_send_json_error(['message' => __('Permission denied.', 'sitessaver')], 403);
         }
 
-        $upload_id = sanitize_key(wp_unslash($_POST['upload_id'] ?? ''));
+        $upload_id = $this->posted_upload_id();
         if (!Chunk_Store::valid_id($upload_id)) {
             wp_send_json_error(['message' => __('Invalid upload ID.', 'sitessaver')]);
         }
