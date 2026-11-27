@@ -4,7 +4,7 @@ Tags: backup, restore, migration, google drive, schedule
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.6.4
+Stable tag: 1.6.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -116,6 +116,11 @@ The Help page has an optional Donate link to PayPal. Nothing is sent to PayPal a
 
 == Changelog ==
 
+= 1.6.5 =
+* Changed: an uploaded backup is stored piece by piece and joined once every piece is in. Large uploads finish over several short requests.
+* Fixed: the backup folder check no longer mistakes a folder next to wp-content for one inside it.
+* Changed: the Remix Icon credit links to remixicon.com.
+
 = 1.6.4 =
 * Changed: a restore only runs the database statements a SitesSaver backup contains, checks each file against its stored checksum and only writes inside the expected folders.
 * Changed: restore is switched off on SQLite databases, with a notice that says why.
@@ -176,6 +181,9 @@ The Help page has an optional Donate link to PayPal. Nothing is sent to PayPal a
 * Warning when the backup folder is reachable from the web.
 
 == Upgrade Notice ==
+
+= 1.6.5 =
+Safer handling of uploaded backups and storage folder paths. Recommended for all users.
 
 = 1.6.4 =
 Stricter checks on what a restore may write. Recommended for all users.
