@@ -11,7 +11,7 @@ defined('ABSPATH') || exit;
 /**
  * Storage for a backup that the browser uploads in pieces.
  *
- * Every piece is moved into its own file with move_uploaded_file(). Nothing
+ * Every piece is moved into its own file with wp_handle_upload(). Nothing
  * is appended while the upload runs, so a failed piece leaves no file and
  * the browser simply sends it again. Once all pieces are there, they are
  * joined into one archive here, checked, and moved into the backup folder.
@@ -243,8 +243,45 @@ final class Chunk_Store {
             return false;
         }
         $final = $this->chunk_path($index);
-        $temp  = $final . '.' . wp_generate_password(8, false, false) . '.tmp';
-        if (!@move_uploaded_file($tmp_name, $temp)) {
+        $name  = basename($final) . '.' . wp_generate_password(8, false, false) . '.tmp';
+        $temp  = $this->dir . '/' . $name;
+
+        if (!function_exists('wp_handle_upload')) {
+            require_once ABSPATH . 'wp-admin/includes/file.php';
+        }
+        // wp_handle_upload() moves the file into wp_upload_dir()['path'];
+        // point that at this upload's folder for this one call.
+        $dir    = $this->dir;
+        $to_dir = static function (array $uploads) use ($dir): array {
+            $uploads['path']   = $dir;
+            $uploads['subdir'] = '';
+            $uploads['error']  = false;
+            return $uploads;
+        };
+        add_filter('upload_dir', $to_dir, PHP_INT_MAX);
+        try {
+            $moved = wp_handle_upload(
+                [
+                    'name'     => $name,
+                    'type'     => 'application/octet-stream',
+                    'tmp_name' => $tmp_name,
+                    'error'    => UPLOAD_ERR_OK,
+                    'size'     => $size,
+                ],
+                [
+                    'test_form'                => false,
+                    'test_type'                => false,
+                    'unique_filename_callback' => static fn(): string => $name,
+                ]
+            );
+        } finally {
+            remove_filter('upload_dir', $to_dir, PHP_INT_MAX);
+        }
+        $where = is_array($moved) && empty($moved['error']) ? realpath((string) ($moved['file'] ?? '')) : false;
+        if ($where === false || !sitessaver_path_within($where, $this->dir, false) || basename($where) !== $name) {
+            if ($where !== false && sitessaver_path_within($where, $this->dir, false)) {
+                @unlink($where);
+            }
             @unlink($temp);
             return false;
         }
