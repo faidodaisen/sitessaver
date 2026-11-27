@@ -214,7 +214,10 @@ final class Ajax {
         }
 
         $uid    = sanitize_text_field(wp_unslash($_POST['uid'] ?? ''));
-        $status = Export::get_status($uid);
+        $status = Export::valid_uid($uid) ? Export::get_status($uid) : [];
+        if ($status === []) {
+            wp_send_json_error(['success' => false, 'message' => __('No active export found for this ID.', 'sitessaver'), 'state' => 'gone']);
+        }
 
         // `auto`: the browser has taken over from a background chain and asks
         // the server which step is next, rather than counting steps itself.

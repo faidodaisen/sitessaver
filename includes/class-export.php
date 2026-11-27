@@ -359,10 +359,15 @@ final class Export {
         if (self::$lock_handle !== null) {
             return true;
         }
+        // Only a real export (id made by start(), status saved) gets a lock
+        // file; the id also names that file.
+        if (!self::valid_uid($uid) || self::get_status($uid) === []) {
+            return false;
+        }
         if (!is_dir(sitessaver_temp_dir())) {
             wp_mkdir_p(sitessaver_temp_dir());
         }
-        $h = @fopen(sitessaver_temp_dir() . '/' . sanitize_file_name($uid) . '.lock', 'c');
+        $h = @fopen(sitessaver_temp_dir() . '/' . $uid . '.lock', 'c');
         if ($h === false) {
             return true; // cannot lock on this filesystem: behave as before
         }
@@ -372,6 +377,11 @@ final class Export {
         }
         self::$lock_handle = $h;
         return true;
+    }
+
+    /** Is this an export id as start() makes them (exp_ + 20 letters or digits)? */
+    public static function valid_uid(string $uid): bool {
+        return (bool) preg_match('/^exp_[A-Za-z0-9]{20}$/', $uid);
     }
 
     public static function unlock(): void {
