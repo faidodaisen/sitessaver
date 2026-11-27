@@ -399,8 +399,11 @@ function sitessaver_resolve_chain_member(string $member, string $chain_id = ''):
             if ($zip->open($dir . '/' . $base) !== true) {
                 continue;
             }
-            $raw = $zip->getFromName('manifest.json');
-            $zip->close();
+            try {
+                $raw = \SitesSaver\Archive::read_entry($zip, 'manifest.json');
+            } finally {
+                $zip->close();
+            }
             $m = is_string($raw) ? json_decode($raw, true) : null;
             if (is_array($m) && (string) ($m['chain_id'] ?? '') === $chain_id) {
                 return $base;

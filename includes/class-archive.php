@@ -146,6 +146,45 @@ final class Archive {
     }
 
     /**
+     * The bytes of one entry, or false when it cannot be read.
+     *
+     * Reads through getStream() and always closes that stream. Not
+     * getFromName(): when an entry is damaged it returns '' and leaves the
+     * entry open inside libzip, so on Windows the backup file stays locked
+     * (cannot be deleted or renamed) until the PHP process ends.
+     *
+     * @param int $max Refuse entries larger than this many bytes.
+     * @return string|false
+     */
+    public static function read_entry(\ZipArchive $zip, string $name, int $max = 64 * 1024 * 1024) {
+        $stat = $zip->statName($name);
+        if (!is_array($stat) || (int) $stat['size'] > $max) {
+            return false;
+        }
+        $source = $zip->getStream($name);
+        if ($source === false) {
+            return false;
+        }
+        $data = '';
+        try {
+            while (!feof($source)) {
+                // A damaged entry warns from zlib; the caller reports it.
+                $part = @fread($source, 1024 * 1024);
+                if ($part === false || $part === '') {
+                    break;
+                }
+                $data .= $part;
+                if (strlen($data) > (int) $stat['size']) {
+                    return false;
+                }
+            }
+        } finally {
+            fclose($source);
+        }
+        return strlen($data) === (int) $stat['size'] ? $data : false;
+    }
+
+    /**
      * Call $each for every entry, after checking it. Fail-closed: one entry
      * that could reach outside the folder it is restored into (path
      * traversal, absolute path, symbolic link) rejects the whole archive,
@@ -196,7 +235,7 @@ final class Archive {
         if ($size < self::EXTRACT_STREAM_MIN) {
             // Read first, then write: a damaged entry must not be mistaken
             // for a write the server refused (that one only skips the file).
-            $data = $zip->getFromName($name);
+            $data = self::read_entry($zip, $name, self::EXTRACT_STREAM_MIN);
             if (!is_string($data) || strlen($data) !== $size || crc32($data) !== ((int) $stat['crc'] & 0xFFFFFFFF)) {
                 throw new \RuntimeException('Failed to extract backup archive: ' . $name . ' is damaged (CRC mismatch).');
             }
@@ -213,6 +252,7 @@ final class Archive {
             throw new \RuntimeException('Failed to extract backup archive: cannot read ' . $name);
         }
 
+        // extract_large() closes $source on every path.
         if (self::extract_large($source, $target, $name, $size, $off, $should_stop)) {
             self::check_crc($target, $name, (int) $stat['crc']);
             $off = 0;
@@ -273,7 +313,7 @@ final class Archive {
         // Re-read (and drop) what an earlier request already wrote.
         $skip = $off;
         while ($skip > 0) {
-            $part = fread($source, (int) min(1024 * 1024, $skip));
+            $part = @fread($source, (int) min(1024 * 1024, $skip));
             if ($part === false || $part === '') {
                 fclose($source);
                 throw new \RuntimeException('Failed to extract backup archive: ' . $entry . ' ended early.');
@@ -294,7 +334,7 @@ final class Archive {
                 $want  = (int) min(self::EXTRACT_CHUNK, $size - $off);
                 $chunk = '';
                 while (strlen($chunk) < $want) {
-                    $part = fread($source, $want - strlen($chunk));
+                    $part = @fread($source, $want - strlen($chunk));
                     if ($part === false) {
                         throw new \RuntimeException('Failed to extract backup archive: ' . $entry . ' is damaged (read error).');
                     }

@@ -310,33 +310,37 @@ final class Chunk_Store {
                 $error = 'cannot open the archive being joined';
                 return 'failed';
             }
-            while ($next < $total) {
-                $piece = $this->chunk_path($next);
-                $want  = (int) @filesize($piece);
-                $in    = @fopen($piece, 'rb');
-                $wrote = $in ? stream_copy_to_stream($in, $out) : false;
-                if ($in) {
-                    fclose($in);
+            try {
+                while ($next < $total) {
+                    $piece = $this->chunk_path($next);
+                    $want  = (int) @filesize($piece);
+                    $in    = @fopen($piece, 'rb');
+                    try {
+                        $wrote = $in ? stream_copy_to_stream($in, $out) : false;
+                    } finally {
+                        if ($in) {
+                            fclose($in);
+                        }
+                    }
+                    if ($wrote === false || (int) $wrote !== $want) {
+                        $error = sprintf('joining piece %d wrote %s of %d bytes', $next, $wrote === false ? 'false' : (string) (int) $wrote, $want);
+                        return 'failed';
+                    }
+                    fflush($out);
+                    $offset += $want;
+                    $next++;
+                    $state['next']   = $next;
+                    $state['offset'] = $offset;
+                    $this->save_state($state);
+                    @unlink($piece);
+                    $this->touch_lock();
+                    if ($next < $total && time() >= $deadline) {
+                        return 'pending';
+                    }
                 }
-                if ($wrote === false || (int) $wrote !== $want) {
-                    fclose($out);
-                    $error = sprintf('joining piece %d wrote %s of %d bytes', $next, $wrote === false ? 'false' : (string) (int) $wrote, $want);
-                    return 'failed';
-                }
-                fflush($out);
-                $offset += $want;
-                $next++;
-                $state['next']   = $next;
-                $state['offset'] = $offset;
-                $this->save_state($state);
-                @unlink($piece);
-                $this->touch_lock();
-                if ($next < $total && time() >= $deadline) {
-                    fclose($out);
-                    return 'pending';
-                }
+            } finally {
+                fclose($out);
             }
-            fclose($out);
         }
 
         clearstatcache(true, $part);

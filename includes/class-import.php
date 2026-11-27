@@ -134,8 +134,11 @@ final class Import {
             return null;
         }
 
-        $raw = $zip->getFromName('manifest.json');
-        $zip->close();
+        try {
+            $raw = Archive::read_entry($zip, 'manifest.json');
+        } finally {
+            $zip->close();
+        }
 
         if (!is_string($raw) || $raw === '') {
             return null;
@@ -231,7 +234,7 @@ final class Import {
             if ((int) $plan['manifest'] >= 0 && !is_file($temp . '/manifest.json')) {
                 $zip = Archive::open($storage . '/' . (string) $set[(int) $plan['manifest']]);
                 try {
-                    $raw = $zip->getFromName('manifest.json');
+                    $raw = Archive::read_entry($zip, 'manifest.json');
                 } finally {
                     $zip->close();
                 }
@@ -445,7 +448,7 @@ final class Import {
                         }
                     });
                     if (!$single) {
-                        $raw      = $zip->getFromName('manifest.json');
+                        $raw      = Archive::read_entry($zip, 'manifest.json');
                         $manifest = is_string($raw) ? json_decode($raw, true) : null;
                         if (is_array($manifest)) {
                             self::drop_deleted($map, $manifest['deleted'] ?? []);
@@ -756,7 +759,7 @@ final class Import {
 
         try {
             if ($t['rewrite'] && $pairs !== [] && self::is_rewritable_text_file($t['rel'], $t['size'])) {
-                $data = $zip->getFromName($t['name']);
+                $data = Archive::read_entry($zip, $t['name'], Archive::EXTRACT_STREAM_MIN);
                 $stat = $zip->statName($t['name']);
                 if (!is_string($data) || !is_array($stat)) {
                     throw new \RuntimeException('Failed to extract backup archive: cannot read ' . $t['name']);
@@ -805,18 +808,20 @@ final class Import {
         if (is_file($part) && class_exists('ZipArchive')) {
             $zip = new \ZipArchive();
             if ($zip->open($part) === true) {
-                $stat = $zip->statName((string) $t['key']);
-                if (is_array($stat)) {
-                    try {
-                        $off = 0;
-                        Archive::extract_entry($zip, (string) $t['key'], (int) $stat['size'], (string) $t['dest'], $off, static fn(): bool => false);
-                    } catch (\RuntimeException $e) {
-                        Log::warning('restore_put_back_failed', 'A replaced file could not be put back.', ['file' => (string) $t['key']]);
+                try {
+                    $stat = $zip->statName((string) $t['key']);
+                    if (is_array($stat)) {
+                        try {
+                            $off = 0;
+                            Archive::extract_entry($zip, (string) $t['key'], (int) $stat['size'], (string) $t['dest'], $off, static fn(): bool => false);
+                        } catch (\RuntimeException $e) {
+                            Log::warning('restore_put_back_failed', 'A replaced file could not be put back.', ['file' => (string) $t['key']]);
+                        }
+                        return;
                     }
+                } finally {
                     $zip->close();
-                    return;
                 }
-                $zip->close();
             }
         }
         if (is_file((string) $t['dest'])) {
