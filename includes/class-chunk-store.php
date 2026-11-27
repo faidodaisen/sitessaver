@@ -260,14 +260,15 @@ final class Chunk_Store {
         };
         add_filter('upload_dir', $to_dir, PHP_INT_MAX);
         try {
+            $file  = [
+                'name'     => $name,
+                'type'     => 'application/octet-stream',
+                'tmp_name' => $tmp_name,
+                'error'    => UPLOAD_ERR_OK,
+                'size'     => $size,
+            ];
             $moved = wp_handle_upload(
-                [
-                    'name'     => $name,
-                    'type'     => 'application/octet-stream',
-                    'tmp_name' => $tmp_name,
-                    'error'    => UPLOAD_ERR_OK,
-                    'size'     => $size,
-                ],
+                $file,
                 [
                     'test_form'                => false,
                     'test_type'                => false,
