@@ -58,7 +58,7 @@ if ($missing) { echo '  MISSING: ' . implode(', ', $missing) . PHP_EOL; }
 // 3. Emit the subset stylesheet.
 $out  = "/*!\n";
 $out .= " * SitesSaver icon subset — derived from RemixIcon 3.5.0 (Apache-2.0).\n";
-$out .= " * https://github.com/Remix-Design/RemixIcon\n";
+$out .= " * https://remixicon.com/\n";
 $out .= " *\n";
 $out .= " * Only the " . count($rules) . " glyphs this plugin uses are declared, and the font is\n";
 $out .= " * served locally. Loading the upstream CSS from a CDN broke the admin UI on\n";

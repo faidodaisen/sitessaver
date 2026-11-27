@@ -88,13 +88,13 @@ Used to store backups in your own Google Drive and to restore from it. It is onl
 
 * What is sent: your backup ZIP files (on upload), the backup file names, the name of the backup folder the plugin creates in your Drive, and a short-lived access token. When you list, download or delete Drive backups, the plugin sends the file IDs it is working with.
 * When: when a manual or scheduled backup is set to upload to Google Drive, when you open the Backups page with Drive connected, and when you restore, download or delete a Drive backup.
-* Endpoints: `https://www.googleapis.com/drive/v3` and `https://www.googleapis.com/upload/drive/v3`.
+* Endpoints: `www.googleapis.com/drive/v3` and `www.googleapis.com/upload/drive/v3`.
 * Google Terms of Service: https://policies.google.com/terms
 * Google Privacy Policy: https://policies.google.com/privacy
 
 **SitesSaver authorisation relay (api.sitessaver.com)**
 
-Google requires a registered app with a client secret for Drive access. A secret cannot be kept private inside a plugin anyone can download, so the sign-in exchange runs through a small relay run by the plugin author at `https://api.sitessaver.com`. Your backups and your site content never go through it.
+Google requires a registered app with a client secret for Drive access. A secret cannot be kept private inside a plugin anyone can download, so the sign-in exchange runs through a small relay run by the plugin author at `api.sitessaver.com`. Your backups and your site content never go through it.
 
 * When you click Connect Google Drive: your browser is sent to the relay with the address of your SitesSaver Settings page (so you can be sent back) and a single-use random value used to verify the response.
 * When an access token expires (during Drive uploads, downloads and listings): your server sends your Google refresh token to the relay and gets back a short-lived access token.
@@ -112,7 +112,7 @@ The Help page has an optional Donate link to PayPal. Nothing is sent to PayPal a
 
 == Third-party resources ==
 
-* Remix Icon 3.5.0 (icon font, a subset with only the icons the plugin uses: `assets/fonts/remixicon.woff2`, `assets/css/icons.css`). Copyright Remix Design. License: Apache License 2.0, see `assets/fonts/remixicon-LICENSE.txt`. Source: https://github.com/Remix-Design/RemixIcon
+* Remix Icon 3.5.0 (icon font, a subset with only the icons the plugin uses: `assets/fonts/remixicon.woff2`, `assets/css/icons.css`). Copyright Remix Design. License: Apache License 2.0, see `assets/fonts/remixicon-LICENSE.txt`. Source: https://remixicon.com/
 
 == Changelog ==
 
