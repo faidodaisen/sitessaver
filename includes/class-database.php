@@ -940,7 +940,10 @@ final class Database {
         $mode = strtoupper((string) $wpdb->get_var('SELECT @@SESSION.sql_mode'));
         $cs   = strtolower((string) $wpdb->get_var('SELECT @@SESSION.character_set_client'));
         if (preg_match('/NO_BACKSLASH_ESCAPES|ANSI_QUOTES/', $mode) || ($cs !== '' && !in_array($cs, ['utf8', 'utf8mb3', 'utf8mb4', 'latin1', 'ascii', 'binary'], true))) {
-            throw new \RuntimeException('The backup\'s database file changes how the database reads quoted values (SQL mode or character set). SitesSaver does not run it.', self::STATEMENT_REFUSED);
+            // Put the session back so the clean-up after this error runs safely.
+            $wpdb->query("SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO'");
+            $wpdb->set_charset($wpdb->dbh, $wpdb->charset, $wpdb->collate);
+            throw new \RuntimeException('The backup\'s database file has a statement SitesSaver does not run during a restore (it changes how quoted values are read: SQL mode or character set).', self::STATEMENT_REFUSED);
         }
     }
 
