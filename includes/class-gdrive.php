@@ -860,12 +860,11 @@ final class GDrive {
      *
      * Correctness notes (each one loses data if done wrong):
      *  1. `wp_remote_get(..., ['stream' => true])` writes the response body to
-     *     `filename` REGARDLESS of the HTTP status. A 404/401 JSON error blob
-     *     therefore landed on disk as a `.zip` and was reported as a successful
-     *     download; restoring it failed later with a confusing message.
-     *  2. Writing straight to the final path meant an existing local backup of
-     *     the same name was destroyed even when the download failed. We stage
-     *     into the temp dir and only publish after validation.
+     *     `filename` REGARDLESS of the HTTP status, so a 404/401 JSON error
+     *     would land on disk as a `.zip`. The status is checked first.
+     *  2. Writing straight to the final path would destroy an existing local
+     *     backup of the same name when the download fails. We stage into the
+     *     temp dir and only publish after validation.
      *  3. A downloaded file that isn't actually a ZIP is rejected up front
      *     rather than at restore time.
      */

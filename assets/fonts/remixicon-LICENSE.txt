@@ -1,6 +1,6 @@
 Remix Icon 3.5.0
 Copyright (c) Remix Design (https://remixicon.com)
-Source: https://github.com/Remix-Design/RemixIcon/tree/v3.5.0
+Source: https://remixicon.com/
 
 assets/fonts/remixicon.woff2 is a subset of the Remix Icon 3.5.0 font that
 keeps only the icons SitesSaver uses. Remix Icon 3.5.0 is released under

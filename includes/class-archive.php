@@ -145,6 +145,39 @@ final class Archive {
         return $zip;
     }
 
+    /** Largest manifest.json a restore reads. */
+    public const MANIFEST_MAX = 1048576;
+
+    /**
+     * The bytes of one entry, or false when it cannot be read.
+     *
+     * Reads through getStream() and always closes that stream. Not
+     * getFromName(): when an entry is damaged it returns '' and leaves the
+     * entry open inside libzip, so on Windows the backup file stays locked
+     * (cannot be deleted or renamed) until the PHP process ends.
+     *
+     * @param int $max Refuse entries larger than this many bytes.
+     * @return string|false
+     */
+    public static function read_entry(\ZipArchive $zip, string $name, int $max = 64 * 1024 * 1024) {
+        $stat = $zip->statName($name);
+        if (!is_array($stat) || (int) $stat['size'] > $max) {
+            return false;
+        }
+        $source = $zip->getStream($name);
+        if ($source === false) {
+            return false;
+        }
+        try {
+            // Never more than $max + 1 bytes, whatever the header says. A
+            // damaged entry warns from zlib; the caller reports it.
+            $data = @stream_get_contents($source, $max + 1);
+        } finally {
+            fclose($source);
+        }
+        return is_string($data) && strlen($data) <= $max && strlen($data) === (int) $stat['size'] ? $data : false;
+    }
+
     /**
      * Call $each for every entry, after checking it. Fail-closed: one entry
      * that could reach outside the folder it is restored into (path
@@ -196,7 +229,7 @@ final class Archive {
         if ($size < self::EXTRACT_STREAM_MIN) {
             // Read first, then write: a damaged entry must not be mistaken
             // for a write the server refused (that one only skips the file).
-            $data = $zip->getFromName($name);
+            $data = self::read_entry($zip, $name, self::EXTRACT_STREAM_MIN);
             if (!is_string($data) || strlen($data) !== $size || crc32($data) !== ((int) $stat['crc'] & 0xFFFFFFFF)) {
                 throw new \RuntimeException('Failed to extract backup archive: ' . $name . ' is damaged (CRC mismatch).');
             }
@@ -213,6 +246,7 @@ final class Archive {
             throw new \RuntimeException('Failed to extract backup archive: cannot read ' . $name);
         }
 
+        // extract_large() closes $source on every path.
         if (self::extract_large($source, $target, $name, $size, $off, $should_stop)) {
             self::check_crc($target, $name, (int) $stat['crc']);
             $off = 0;
@@ -273,7 +307,7 @@ final class Archive {
         // Re-read (and drop) what an earlier request already wrote.
         $skip = $off;
         while ($skip > 0) {
-            $part = fread($source, (int) min(1024 * 1024, $skip));
+            $part = @fread($source, (int) min(1024 * 1024, $skip));
             if ($part === false || $part === '') {
                 fclose($source);
                 throw new \RuntimeException('Failed to extract backup archive: ' . $entry . ' ended early.');
@@ -294,7 +328,7 @@ final class Archive {
                 $want  = (int) min(self::EXTRACT_CHUNK, $size - $off);
                 $chunk = '';
                 while (strlen($chunk) < $want) {
-                    $part = fread($source, $want - strlen($chunk));
+                    $part = @fread($source, $want - strlen($chunk));
                     if ($part === false) {
                         throw new \RuntimeException('Failed to extract backup archive: ' . $entry . ' is damaged (read error).');
                     }
@@ -351,7 +385,9 @@ final class Archive {
      * two dots ("photo..jpg", "my..report.pdf") is legal on every filesystem and does
      * occur in real uploads; rejecting those would abort a whole restore with
      * "Failed to extract backup archive.". Absolute paths, Windows drive prefixes and
-     * NUL bytes are still refused.
+     * NUL bytes are still refused. On Windows a ':' (alternate data stream) and a
+     * name ending in '.' or ' ' (Windows drops those, so two names would land on the
+     * same file) are refused too; on other systems those are ordinary names.
      */
     public static function is_unsafe_relative_path(string $path): bool {
         $p = str_replace('\\', '/', $path);
@@ -361,8 +397,15 @@ final class Archive {
         if ($p[0] === '/' || preg_match('#^[A-Za-z]:#', $p) === 1) {
             return true;
         }
+        $windows = DIRECTORY_SEPARATOR === '\\';
+        if ($windows && str_contains($p, ':')) {
+            return true;
+        }
         foreach (explode('/', $p) as $segment) {
             if ($segment === '..') {
+                return true;
+            }
+            if ($windows && $segment !== '' && in_array(substr($segment, -1), ['.', ' '], true)) {
                 return true;
             }
         }

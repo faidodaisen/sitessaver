@@ -56,6 +56,11 @@ final class Errors {
                 'message' => __('There is not enough free disk space on your hosting account to store this backup.', 'sitessaver') . ' ' . $nothing_changed,
                 'hint'    => __('Delete old backups on the Backups page, or ask your host for more space, then try again.', 'sitessaver'),
             ],
+            'upload_too_many' => [
+                'title'   => __('Too many uploads at once', 'sitessaver'),
+                'message' => __('Several unfinished uploads are still waiting on the server.', 'sitessaver') . ' ' . $nothing_changed,
+                'hint'    => __('Wait for the other uploads to finish, or try again in a few hours when unfinished uploads have been cleared.', 'sitessaver'),
+            ],
             'upload_failed' => [
                 'title'   => __('The upload did not finish', 'sitessaver'),
                 'message' => __('Your server could not save the uploaded file.', 'sitessaver') . ' ' . $nothing_changed,

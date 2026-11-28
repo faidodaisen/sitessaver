@@ -320,7 +320,7 @@ final class Background {
             return;
         }
         printf(
-            '<div class="notice notice-info"><p>%s <a href="%s">%s</a></p></div>',
+            '<div class="notice notice-info is-dismissible"><p>%s <a href="%s">%s</a></p></div>',
             esc_html__('This site runs on LiteSpeed. Background backups finish more reliably with a small .htaccess rule, which you can add from the Help page.', 'sitessaver'),
             esc_url(admin_url('admin.php?page=sitessaver-help#sitessaver-litespeed')),
             esc_html__('Open Help', 'sitessaver')

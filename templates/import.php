@@ -33,14 +33,11 @@
                 </p>
                 <p style="color: var(--sitessaver-text-muted); font-size: 14px; margin-bottom: 16px;"><?php esc_html_e('or', 'sitessaver'); ?></p>
                 <input type="file" id="sitessaver-import-file" style="display:none;" accept=".zip" />
-                <button type="button" class="btn btn-primary" onclick="document.getElementById('sitessaver-import-file').click();">
+                <button type="button" id="sitessaver-select-file" class="btn btn-primary">
                     <?php esc_html_e('Select File', 'sitessaver'); ?>
                 </button>
                 <p style="margin-top: 16px; font-size: 12px; color: var(--sitessaver-text-muted);">
-                    <?php
-                    /* translators: %s: maximum upload size, for example 64 MB. */
-                    printf(esc_html__('Max file size: %s', 'sitessaver'), esc_html(sitessaver_format_size(sitessaver_max_upload_size())));
-                    ?>
+                    <?php esc_html_e('The backup is sent in small pieces, so its size is limited only by the free disk space on your server.', 'sitessaver'); ?>
                 </p>
             </div>
 

@@ -41,7 +41,7 @@ $sitessaver_stats   = [
 
     <?php
     // Only worth a word when it matters: the folder is reachable by direct
-    // link AND there are backups with the short pre-1.5.1 names, the only
+    // link AND there are backups with short names, the only
     // ones a stranger could realistically guess. Everything else lives in
     // Help > "Where are my backups stored?".
     $sitessaver_short = sitessaver_count_short_named_backups($sitessaver_backups);

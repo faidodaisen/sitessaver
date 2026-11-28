@@ -52,8 +52,8 @@ final class Schedule {
 
     public function init(): void {
         // The frequency that triggered the run arrives as the first cron arg.
-        // Older installs scheduled this hook with no args, so the parameter
-        // has to stay optional or those pending events fatal on fire.
+        // An event scheduled with no args can still be pending, so the
+        // parameter has to stay optional or that event fatals on fire.
         add_action('sitessaver_scheduled_backup', [$this, 'run_scheduled_backup'], 10, 1);
         add_action('sitessaver_scheduled_export_finished', [$this, 'on_export_finished'], 10, 2);
         add_filter('cron_schedules', [$this, 'add_custom_schedules']);
@@ -132,9 +132,9 @@ final class Schedule {
     /**
      * The selected frequencies, normalised, de-duplicated and ordered.
      *
-     * Reads the current `frequencies` array and falls back to the legacy
-     * single `frequency` string so schedules saved before multi-select keep
-     * working across the upgrade without a migration step.
+     * Reads the `frequencies` array and falls back to the single
+     * `frequency` string, so a schedule saved with only that key works
+     * without a migration step.
      *
      * @param array<string, mixed>|null $settings
      * @return list<string>
@@ -146,7 +146,7 @@ final class Schedule {
         $raw = $settings['frequencies'] ?? null;
 
         if (!is_array($raw) || $raw === []) {
-            // Legacy single-value form.
+            // Single-value form.
             $legacy = $settings['frequency'] ?? null;
             $raw    = is_string($legacy) && $legacy !== '' ? [$legacy] : [];
         }
@@ -209,8 +209,7 @@ final class Schedule {
      * @param list<string> $frequencies
      */
     public static function sync_cron_events(array $frequencies, bool $enabled): void {
-        // Clear everything first, including any legacy no-arg event left by a
-        // version that only supported a single frequency.
+        // Clear everything first, including any no-arg event.
         wp_clear_scheduled_hook('sitessaver_scheduled_backup');
         foreach (array_keys(self::frequencies()) as $key) {
             wp_clear_scheduled_hook('sitessaver_scheduled_backup', [$key]);
@@ -245,7 +244,7 @@ final class Schedule {
             }
         }
 
-        // Fall back to a legacy no-arg event so the "next run" badge does not
+        // Fall back to a no-arg event so the "next run" badge does not
         // vanish for a site that has not re-saved its schedule yet.
         $legacy = wp_next_scheduled('sitessaver_scheduled_backup');
         if ($legacy) {
@@ -265,8 +264,8 @@ final class Schedule {
     public static function last_runs(): array {
         $stored = get_option(self::LAST_RUN_OPTION, []);
 
-        // Before multi-frequency this option held a bare timestamp. Treat that
-        // as the last run of every frequency, which is the conservative
+        // A bare timestamp in this option counts as the last run of every
+        // frequency, which is the conservative
         // reading: it delays the next backup rather than firing a surprise one
         // the moment the plugin updates.
         if (is_numeric($stored)) {
@@ -500,7 +499,7 @@ final class Schedule {
             nocache_headers();
         }
 
-        echo $message . "\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- text/plain response to a server cron call (Content-Type set above), never rendered as HTML.
+        echo esc_html($message) . "\n";
         exit;
     }
 
@@ -586,8 +585,7 @@ final class Schedule {
                 $remotes[] = $d->id();
             }
         }
-        // Same strings as 1.5.x for Drive alone: 'gdrive' / 'gdrive+local'
-        // (== 'both') / 'local'.
+        // For Drive alone: 'gdrive' / 'gdrive+local' (== 'both') / 'local'.
         $dest = Destinations::build($remotes, !empty($settings['storage_local']));
 
         $result = Export::run_bounded([
@@ -657,7 +655,7 @@ final class Schedule {
         }
 
         if (isset($result['gdrive']) && is_array($result['gdrive'])) {
-            // Uploaded by the export itself (1.5.1+).
+            // Uploaded by the export itself.
             $file_uploaded             = !empty($result['gdrive']['success']);
             $result['gdrive_uploaded'] = $file_uploaded;
             if (!$file_uploaded) {

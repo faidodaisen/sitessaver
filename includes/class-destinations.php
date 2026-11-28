@@ -20,7 +20,7 @@ defined('ABSPATH') || exit;
  *
  * Export destination strings (Export screen radio, `export_destination`
  * option): 'local', '<id>[,<id>]' (remote only) or '<id>[,<id>]+local'.
- * The 1.5.x values 'gdrive' and 'both' keep their meaning.
+ * 'gdrive' means Google Drive only and 'both' means 'gdrive+local'.
  */
 final class Destinations {
 
@@ -77,7 +77,7 @@ final class Destinations {
     /**
      * Split an export destination string.
      *
-     * Grammar: 'local' | '<id>[,<id>...][+local]'. 'both' (1.5.x) is
+     * Grammar: 'local' | '<id>[,<id>...][+local]'. 'both' is
      * 'gdrive+local'. Unknown ids are dropped; with no remote left the
      * backup stays local, so a deactivated addon never costs a backup.
      *

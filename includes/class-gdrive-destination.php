@@ -8,8 +8,7 @@ defined('ABSPATH') || exit;
 
 /**
  * Google Drive as a Destination. A thin adapter over the static GDrive
- * client, so the 1.5.x Drive code paths and options stay exactly as they
- * were.
+ * client, which keeps its own code paths and options.
  */
 final class GDrive_Destination extends Destination {
 

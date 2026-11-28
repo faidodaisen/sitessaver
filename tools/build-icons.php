@@ -58,7 +58,7 @@ if ($missing) { echo '  MISSING: ' . implode(', ', $missing) . PHP_EOL; }
 // 3. Emit the subset stylesheet.
 $out  = "/*!\n";
 $out .= " * SitesSaver icon subset — derived from RemixIcon 3.5.0 (Apache-2.0).\n";
-$out .= " * https://github.com/Remix-Design/RemixIcon\n";
+$out .= " * https://remixicon.com/\n";
 $out .= " *\n";
 $out .= " * Only the " . count($rules) . " glyphs this plugin uses are declared, and the font is\n";
 $out .= " * served locally. Loading the upstream CSS from a CDN broke the admin UI on\n";
@@ -66,14 +66,15 @@ $out .= " * offline installs and is disallowed by the WordPress.org plugin guide
 $out .= " * Regenerate with tools/build-icons.php after adding a new icon.\n";
 $out .= " */\n";
 $out .= "@font-face {\n";
-$out .= "    font-family: 'remixicon';\n";
+$out .= "    font-family: 'sitessaver-remixicon';\n";
 $out .= "    src: url('../fonts/remixicon.woff2') format('woff2');\n";
 $out .= "    font-display: swap;\n";
 $out .= "    font-weight: normal;\n";
 $out .= "    font-style: normal;\n";
 $out .= "}\n\n";
-$out .= "[class^=\"ri-\"], [class*=\" ri-\"] {\n";
-$out .= "    font-family: 'remixicon' !important;\n";
+$scope = ':where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack)';
+$out .= $scope . " [class^=\"ri-\"],\n" . $scope . " [class*=\" ri-\"] {\n";
+$out .= "    font-family: 'sitessaver-remixicon' !important;\n";
 $out .= "    font-style: normal;\n";
 $out .= "    font-weight: normal;\n";
 $out .= "    font-variant: normal;\n";
@@ -86,10 +87,10 @@ $out .= "    -webkit-font-smoothing: antialiased;\n";
 $out .= "    -moz-osx-font-smoothing: grayscale;\n";
 $out .= "}\n\n";
 foreach ($rules as $cls => $code) {
-    $out .= ".{$cls}:before { content: \"{$code}\"; }\n";
+    $out .= $scope . " .{$cls}:before { content: \"{$code}\"; }\n";
 }
-$out .= "\n@keyframes ri-spin { to { transform: rotate(360deg); } }\n";
-$out .= ".ri-spin { animation: ri-spin 1s linear infinite; }\n";
+$out .= "\n@keyframes sitessaver-ri-spin { to { transform: rotate(360deg); } }\n";
+$out .= $scope . " .ri-spin { animation: sitessaver-ri-spin 1s linear infinite; }\n";
 
 if ($missing) {
     // Refuse to write a stylesheet that would silently render blank boxes.

@@ -41,6 +41,10 @@ final class Upgrade {
 
         update_site_option(self::OPTION, SITESSAVER_VERSION);
 
+        // Older versions also added a SitesSaver-MIME block to
+        // uploads/.htaccess. Remove it now, not only on the next admin page.
+        Plugin::instance()->clean_up_once();
+
         if ($removed > 0) {
             Log::info('upgrade_cleanup', sprintf('Removed %d files left by an older SitesSaver version.', $removed), [
                 'from' => $stored === '' ? 'before 1.6.2' : $stored,
@@ -81,7 +85,7 @@ final class Upgrade {
             }
             foreach ($dirs as $dir) {
                 $index = $dir . '/index.php';
-                if (is_file($index) && trim(self::head($index, 64)) === self::LEGACY_INDEX) {
+                if (self::is_own_file($index, $root) && trim(self::head($index, 64)) === self::LEGACY_INDEX) {
                     wp_delete_file($index);
                     if (!is_file($index)) {
                         $removed++;
@@ -92,12 +96,12 @@ final class Upgrade {
             }
 
             foreach (['sitessaver-log.php', 'sitessaver-log.1.php'] as $name) {
-                $removed += self::delete_if_guarded($root . '/logs/' . $name, false);
+                $removed += self::delete_if_guarded($root . '/logs/' . $name, $root, false);
             }
 
             foreach ((array) glob($root . '/jobs/restore-*.php') as $job) {
                 if (is_string($job)) {
-                    $removed += self::delete_if_guarded($job, true);
+                    $removed += self::delete_if_guarded(wp_normalize_path($job), $root, true);
                 }
             }
         }
@@ -109,8 +113,8 @@ final class Upgrade {
      * Delete a pre-1.6.2 log or job file if it starts with the exit guard
      * and holds only what SitesSaver wrote (JSON lines, or one JSON job).
      */
-    private static function delete_if_guarded(string $file, bool $job): int {
-        if (!is_file($file)) {
+    private static function delete_if_guarded(string $file, string $root, bool $job): int {
+        if (!self::is_own_file($file, $root)) {
             return 0;
         }
         $raw = (string) file_get_contents($file);
@@ -135,6 +139,13 @@ final class Upgrade {
 
         wp_delete_file($file);
         return is_file($file) ? 0 : 1;
+    }
+
+    /**
+     * A plain local file inside the storage folder being cleaned.
+     */
+    private static function is_own_file(string $file, string $root): bool {
+        return !wp_is_stream($file) && sitessaver_path_within($file, $root, false) && is_file($file);
     }
 
     private static function head(string $file, int $bytes): string {

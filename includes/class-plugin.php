@@ -19,11 +19,24 @@ final class Plugin {
 
     private function __construct() {}
 
+    /**
+     * One-time tidy-up on the first admin request after an update: the
+     * SitesSaver-MIME block in uploads/.htaccess is removed.
+     */
+    public function clean_up_once(): void {
+        if (get_option('sitessaver_mime_block_checked') === SITESSAVER_VERSION) {
+            return;
+        }
+        update_option('sitessaver_mime_block_checked', SITESSAVER_VERSION, false);
+        sitessaver_remove_uploads_mime_block();
+    }
+
     public function init(): void {
         // Admin pages & assets, only needed in admin requests.
         if (is_admin()) {
             Admin::instance()->init();
             Requirements::init();
+            add_action('admin_init', [$this, 'clean_up_once']);
         }
 
         // AJAX handlers. admin-ajax.php runs under is_admin() so safe to wire

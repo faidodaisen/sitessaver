@@ -591,6 +591,15 @@ final class Updater {
             return $file;
         }
 
+        // download_url() writes into the WordPress temp folder. Anything
+        // else is not a file this check should read or delete.
+        if (!is_string($file) || wp_is_stream($file) || !sitessaver_path_within($file, get_temp_dir(), false) || !is_file($file)) {
+            return new \WP_Error(
+                'sitessaver_download_path',
+                __('The SitesSaver update download was not saved in the WordPress temporary folder. Nothing was changed; please try the update again.', 'sitessaver')
+            );
+        }
+
         $actual = (string) hash_file('sha256', $file);
         if (!hash_equals((string) $release['sha256'], $actual)) {
             wp_delete_file($file);

@@ -6,8 +6,6 @@ namespace SitesSaver;
 
 defined('ABSPATH') || exit;
 
-// phpcs:disable WordPress.WP.AlternativeFunctions -- Streams multi-GB backup archives, SQL dumps and chunked uploads with byte offsets, file locks and atomic renames inside the plugin's own backup folder; WP_Filesystem has no streaming, seek or lock API and may need FTP credentials that a background worker cannot supply.
-
 /**
  * AJAX request handlers for all SitesSaver operations.
  */
@@ -54,6 +52,7 @@ final class Ajax {
             'sitessaver_remote_delete'        => 'handle_remote_delete',
             'sitessaver_upload_chunk'   => 'handle_upload_chunk',
             'sitessaver_upload_status'  => 'handle_upload_status',
+            'sitessaver_upload_finish'  => 'handle_upload_finish',
             'sitessaver_cleanup_chunks' => 'handle_cleanup_chunks',
             'sitessaver_restore_start'  => 'handle_restore_start',
             'sitessaver_restore_status' => 'handle_restore_status',
@@ -103,7 +102,7 @@ final class Ajax {
             wp_send_json_error(['message' => __('Permission denied.', 'sitessaver')], 403);
         }
 
-        // 'local', 'gdrive', 'both' (1.5.x) or '<remote>[+local]' from an addon.
+        // 'local', 'gdrive', 'both' or '<remote>[+local]' from an addon.
         $destination = sanitize_text_field(wp_unslash($_POST['export_destination'] ?? 'local'));
         if (!Destinations::is_valid($destination)) {
             $destination = 'local';
@@ -140,8 +139,7 @@ final class Ajax {
         wp_send_json_success([
             'status'        => $status,
             'steps'         => $steps,
-            // Progress-job id of the remote upload (name kept from 1.5.x;
-            // for Google Drive it is the same id as before).
+            // Progress-job id of the remote upload.
             'gdrive_job_id' => Export::remote_job_id($status['uid'], Destinations::parse($destination)['remote']),
             // False means the loopback request could not be made (some hosts
             // block self-requests); the client then drives the steps itself.
@@ -217,7 +215,10 @@ final class Ajax {
         }
 
         $uid    = sanitize_text_field(wp_unslash($_POST['uid'] ?? ''));
-        $status = Export::get_status($uid);
+        $status = Export::valid_uid($uid) ? Export::get_status($uid) : [];
+        if ($status === []) {
+            wp_send_json_error(['success' => false, 'message' => __('No active export found for this ID.', 'sitessaver'), 'state' => 'gone']);
+        }
 
         // `auto`: the browser has taken over from a background chain and asks
         // the server which step is next, rather than counting steps itself.
@@ -511,100 +512,7 @@ final class Ajax {
             wp_die(esc_html__('Permission denied.', 'sitessaver'));
         }
 
-        $file      = sanitize_file_name(wp_unslash($_GET['file'] ?? ''));
-        $real_path = sitessaver_resolve_backup_path($file);
-
-        if ($real_path === null) {
-            wp_die(esc_html__('Backup not found.', 'sitessaver'));
-        }
-
-        $file_size = filesize($real_path);
-        $start     = 0;
-        $end       = $file_size - 1;
-        $status    = 200;
-
-        // Handle HTTP Range request (resume support).
-        $range = isset($_SERVER['HTTP_RANGE']) ? sanitize_text_field(wp_unslash($_SERVER['HTTP_RANGE'])) : '';
-        if ($range !== '') {
-            // Validate format: "bytes=start-end" or "bytes=start-".
-            if (!preg_match('/^bytes=(\d+)-(\d*)$/', $range, $matches)) {
-                header('HTTP/1.1 416 Range Not Satisfiable');
-                header("Content-Range: bytes */{$file_size}");
-                exit;
-            }
-
-            $start = (int) $matches[1];
-            $end   = $matches[2] !== '' ? (int) $matches[2] : $file_size - 1;
-
-            // Validate range bounds.
-            if ($start > $end || $start >= $file_size || $end >= $file_size) {
-                header('HTTP/1.1 416 Range Not Satisfiable');
-                header("Content-Range: bytes */{$file_size}");
-                exit;
-            }
-
-            $status = 206;
-        }
-
-        $length = $end - $start + 1;
-
-        // Clear all output buffers to prevent memory bloat.
-        while (ob_get_level()) {
-            ob_end_clean();
-        }
-
-        // Send headers.
-        if ($status === 206) {
-            header('HTTP/1.1 206 Partial Content');
-            header("Content-Range: bytes {$start}-{$end}/{$file_size}");
-        }
-
-        header('Content-Type: application/octet-stream');
-        header('Content-Disposition: attachment; filename="' . $file . '"');
-        header('Content-Length: ' . $length);
-        header('Content-Transfer-Encoding: binary');
-        header('Accept-Ranges: bytes');
-        header('Cache-Control: must-revalidate');
-        header('Pragma: public');
-
-        // Open file and stream in 8 KB chunks.
-        $handle = fopen($real_path, 'rb');
-
-        if ($handle === false) {
-            wp_die(esc_html__('Cannot read backup file.', 'sitessaver'));
-        }
-
-        if ($start > 0) {
-            fseek($handle, $start);
-        }
-
-        // A large file can take a while; the higher limit lasts only for
-        // the streaming loop.
-        sitessaver_run_long_job(static function () use ($handle, $length): void {
-            $chunk_size = 8192; // 8 KB
-            $remaining  = $length;
-
-            while ($remaining > 0 && !feof($handle)) {
-                if (connection_aborted()) {
-                    break;
-                }
-
-                $read_size = min($chunk_size, $remaining);
-                $buffer    = fread($handle, $read_size);
-
-                if ($buffer === false) {
-                    break;
-                }
-
-                echo $buffer; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Raw bytes of a backup ZIP sent as an application/octet-stream download, not HTML.
-                flush();
-
-                $remaining -= strlen($buffer);
-            }
-        }, 3600);
-
-        fclose($handle);
-        exit;
+        Backup_Download::send(sanitize_file_name(wp_unslash($_GET['file'] ?? '')));
     }
 
     /**
@@ -650,8 +558,8 @@ final class Ajax {
         // (e.g. Daily for recent restore points plus Monthly as an archive).
         $posted = isset($_POST['frequencies']) ? map_deep(wp_unslash($_POST['frequencies']), 'sanitize_text_field') : [];
         if (is_string($posted)) {
-            // Tolerate a single scalar, which is what a legacy client or a
-            // hand-written request is most likely to send.
+            // Tolerate a single scalar, which a hand-written request is
+            // most likely to send.
             $posted = [$posted];
         }
 
@@ -697,8 +605,7 @@ final class Ajax {
         $schedule = [
             'enabled'     => (bool) sanitize_text_field(wp_unslash($_POST['enabled'] ?? '')),
             'frequencies' => $frequencies,
-            // Kept in sync for anything still reading the old single-value
-            // key (and so downgrading the plugin does not lose the setting).
+            // The single-value key, kept in sync with the list.
             'frequency'   => $frequencies[0] ?? 'daily',
             'retention'   => $retention,
             // Backup mode. Anything that isn't an explicit 'incremental'
@@ -1107,8 +1014,8 @@ final class Ajax {
             wp_send_json_error(['message' => __('Permission denied.', 'sitessaver')], 403);
         }
 
-        $version = isset($_POST['version']) ? sanitize_text_field(wp_unslash($_POST['version'])) : '';
-        if (!preg_match('/^[0-9][0-9A-Za-z.\-]{0,30}$/', $version)) {
+        $version = (string) filter_input(INPUT_POST, 'version', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^[0-9][0-9A-Za-z.\-]{0,30}\z/']]);
+        if ($version === '') {
             wp_send_json_error(['message' => __('Invalid version.', 'sitessaver')], 400);
         }
 
@@ -1118,9 +1025,9 @@ final class Ajax {
     }
 
     // ---------------------------------------------------------------
-    // Generic remote destinations (addon providers). Google Drive keeps
-    // its own sitessaver_gdrive_* endpoints from 1.5.x; these take a
-    // `dest` id and work for every registered Destination.
+    // Generic remote destinations (addon providers). Google Drive has
+    // its own sitessaver_gdrive_* endpoints; these take a `dest` id and
+    // work for every registered Destination.
     // ---------------------------------------------------------------
 
     private function remote_from_request(string $id): Destination {
@@ -1345,20 +1252,17 @@ final class Ajax {
     /**
      * Receive one chunk of an uploaded backup.
      *
-     * Receives: chunk (file blob), chunk_index, total_chunks, filename, upload_id.
+     * Receives: chunk (file blob), chunk_index, total_chunks, filename,
+     * upload_id, total_size.
      *
-     * Each chunk is APPENDED to a single growing .part file the moment it
-     * arrives, so every request does the same small amount of work. Saving
-     * chunks separately and joining them when the last one lands would make
-     * that final request copy the whole backup twice. On a large site and a
-     * throttled shared disk that takes minutes, the web server cuts it off
-     * at its request limit (60s on many LiteSpeed hosts), and the browser
-     * shows "An error occurred." at 100%. Here the last chunk only appends
-     * its own few MB and renames the result into place.
+     * Each chunk is kept as its own file by Chunk_Store. When the last one
+     * is in, the store joins them into the backup. Joining a large backup
+     * can take longer than one request may run on a shared host, so it works
+     * against a deadline: when time runs out the reply says "assembling" and
+     * the browser calls sitessaver_upload_finish until the backup is ready.
      *
      * Idempotent per chunk: if the browser retries a chunk whose response it
-     * never saw, the server recognises it as already written and says so,
-     * instead of appending it twice.
+     * never saw, the server recognises it as already stored and says so.
      */
     public function handle_upload_chunk(): void {
         if (!check_ajax_referer('sitessaver_nonce', 'nonce', false)) {
@@ -1368,16 +1272,28 @@ final class Ajax {
             wp_send_json_error(['message' => __('Permission denied.', 'sitessaver')], 403);
         }
 
-        $upload_id = sanitize_key(wp_unslash($_POST['upload_id'] ?? ''));
-        if (empty($upload_id) || !preg_match('/^[a-z0-9]{8,32}$/', $upload_id)) {
+        // The raw id must already be exactly valid: nothing is stripped to make it fit.
+        $upload_id = (string) filter_input(INPUT_POST, 'upload_id', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^[a-z0-9]{8,32}\z/']]);
+        if (!Chunk_Store::valid_id($upload_id)) {
             wp_send_json_error(Errors::payload('upload_page_outdated', 'Invalid upload ID.'), 400);
         }
 
-        $chunk_index  = (int) sanitize_text_field(wp_unslash($_POST['chunk_index'] ?? '-1'));
-        $total_chunks = (int) sanitize_text_field(wp_unslash($_POST['total_chunks'] ?? '0'));
+        // Whole numbers written with digits only.
+        $digits       = ['options' => ['regexp' => '/^[0-9]{1,15}\z/']];
+        $chunk_index  = (string) filter_input(INPUT_POST, 'chunk_index', FILTER_VALIDATE_REGEXP, $digits);
+        $total_chunks = (string) filter_input(INPUT_POST, 'total_chunks', FILTER_VALIDATE_REGEXP, $digits);
+        $total_size   = (string) filter_input(INPUT_POST, 'total_size', FILTER_VALIDATE_REGEXP, $digits);
         $filename     = sanitize_file_name(wp_unslash($_POST['filename'] ?? ''));
+        foreach (['chunk_index' => $chunk_index, 'total_chunks' => $total_chunks, 'total_size' => $total_size] as $field => $digits) {
+            if (!ctype_digit($digits) || strlen($digits) > 15) {
+                wp_send_json_error(Errors::payload('upload_page_outdated', 'Invalid ' . $field . '.'), 400);
+            }
+        }
+        $chunk_index  = (int) $chunk_index;
+        $total_chunks = (int) $total_chunks;
+        $total_size   = (int) $total_size;
 
-        if ($total_chunks < 1 || $total_chunks > 100000 || $chunk_index < 0 || $chunk_index >= $total_chunks) {
+        if ($total_chunks < 1 || $total_chunks > Chunk_Store::MAX_CHUNKS || $chunk_index >= $total_chunks || $total_size <= 0) {
             wp_send_json_error(Errors::payload('upload_page_outdated', "Invalid chunk index {$chunk_index}/{$total_chunks}."), 400);
         }
 
@@ -1388,148 +1304,169 @@ final class Ajax {
         $chunk_err = isset($_FILES['chunk']['error']) ? absint($_FILES['chunk']['error']) : -1;
         // tmp_name is the path PHP itself gave the uploaded part; it is
         // checked with is_uploaded_file() rather than altered.
-        $chunk_tmp = isset($_FILES['chunk']['tmp_name']) ? sanitize_text_field((string) $_FILES['chunk']['tmp_name']) : '';
+        $chunk_tmp  = isset($_FILES['chunk']['tmp_name']) ? sanitize_text_field((string) $_FILES['chunk']['tmp_name']) : '';
+        $chunk_size = isset($_FILES['chunk']['size']) ? absint($_FILES['chunk']['size']) : 0;
         if ($chunk_err !== UPLOAD_ERR_OK || $chunk_tmp === '' || !is_uploaded_file($chunk_tmp)) {
-            $php_err = $chunk_err;
             wp_send_json_error(Errors::report(
-                $php_err === UPLOAD_ERR_CANT_WRITE ? 'upload_disk_full' : 'upload_failed',
-                'PHP rejected chunk upload (UPLOAD_ERR ' . $php_err . ').',
+                $chunk_err === UPLOAD_ERR_CANT_WRITE ? 'upload_disk_full' : (in_array($chunk_err, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) ? 'request_too_large' : 'upload_failed'),
+                'PHP rejected chunk upload (UPLOAD_ERR ' . $chunk_err . ').',
                 ['upload_id' => $upload_id, 'chunk' => $chunk_index, 'total' => $total_chunks]
             ));
         }
 
-        $chunk_dir = sitessaver_temp_dir() . '/chunks/' . $upload_id;
-        if (!is_dir($chunk_dir)) {
-            wp_mkdir_p($chunk_dir);
+        $store = Chunk_Store::open($upload_id, false);
+        if ($store === null && $chunk_index > 0) {
+            wp_send_json_error(array_merge(
+                Errors::payload('upload_interrupted', "Chunk {$chunk_index} of an upload that was not started."),
+                ['next_index' => 0]
+            ), 409);
         }
-        // The half-uploaded archive lives here: no folder listing.
-        sitessaver_protect_directory(sitessaver_temp_dir());
-        sitessaver_protect_directory(sitessaver_temp_dir() . '/chunks');
-
+        if ($store === null) {
+            if (Chunk_Store::active_count() >= Chunk_Store::MAX_ACTIVE) {
+                wp_send_json_error(Errors::report('upload_too_many', 'Too many uploads in progress.', ['upload_id' => $upload_id]), 429);
+            }
+            $store = Chunk_Store::open($upload_id);
+        }
+        if ($store === null) {
+            wp_send_json_error(Errors::report('upload_failed', 'Cannot use the upload folder for ' . $upload_id, ['upload_id' => $upload_id]));
+        }
         // One request at a time per upload: a retried chunk can overlap the
-        // original if the network hiccupped, and both must not append.
-        $lock = @fopen($chunk_dir . '/.lock', 'c');
-        if ($lock === false) {
-            wp_send_json_error(Errors::report('upload_failed', 'Cannot create upload lock in ' . $chunk_dir, ['upload_id' => $upload_id]));
+        // original if the network hiccupped.
+        if (!$store->lock()) {
+            wp_send_json_error(array_merge(
+                Errors::payload('upload_interrupted', 'Upload is busy.'),
+                ['next_index' => $store->received()]
+            ), 409);
         }
-        flock($lock, LOCK_EX);
-
-        $state = $this->upload_state($chunk_dir);
 
         // Already finished (the browser is retrying the last chunk after
         // missing our reply): hand back the same answer again.
-        if (!empty($state['assembled_file'])) {
-            flock($lock, LOCK_UN);
-            fclose($lock);
-            wp_send_json_success([
-                'chunk_index'    => $chunk_index,
-                'assembled'      => true,
-                'assembled_file' => $state['assembled_file'],
-                'message'        => __('Upload complete.', 'sitessaver'),
-            ]);
+        if ($store->assembled_file() !== '') {
+            $store->unlock();
+            $this->send_upload_done($store, $chunk_index);
         }
 
-        $received = (int) ($state['received'] ?? 0);
-
-        if ($chunk_index < $received) {
-            // Duplicate of a chunk already written.
-            flock($lock, LOCK_UN);
-            fclose($lock);
-            wp_send_json_success(['chunk_index' => $chunk_index, 'assembled' => false, 'next_index' => $received, 'duplicate' => true]);
-        }
+        $received = $store->received();
 
         if ($chunk_index > $received) {
-            flock($lock, LOCK_UN);
-            fclose($lock);
+            $store->unlock();
             wp_send_json_error(array_merge(
                 Errors::payload('upload_interrupted', "Out-of-order chunk {$chunk_index}, expected {$received}."),
                 ['next_index' => $received]
             ), 409);
         }
 
-        // Append.
-        $part   = $chunk_dir . '/upload.part';
-        clearstatcache(true, $part);
-        $before = is_file($part) ? (int) filesize($part) : 0;
-        // Local files only: PHP's temp copy of this chunk and the .part
-        // file in the plugin's own temp folder.
-        $in     = @fopen($chunk_tmp, 'rb');
-        $out    = @fopen($part, 'ab');
-        $size   = isset($_FILES['chunk']['size']) ? absint($_FILES['chunk']['size']) : 0;
-        $copied = ($in && $out) ? stream_copy_to_stream($in, $out) : false;
-        if ($in) {
-            fclose($in);
+        $duplicate = $chunk_index < $received;
+        if (!$duplicate && $chunk_index === 0 && !$store->has_room($total_size)) {
+            $store->unlock();
+            $store->discard();
+            wp_send_json_error(Errors::report('upload_disk_full', sprintf('Not enough free space for a %d byte upload.', $total_size), ['upload_id' => $upload_id]));
         }
-        if ($out) {
-            fflush($out);
-            fclose($out);
-        }
-
-        if ($copied === false || (int) $copied !== $size) {
-            // Roll the partial write back so a retry starts clean.
-            if (is_file($part)) {
-                $h = @fopen($part, 'r+');
-                if ($h) {
-                    ftruncate($h, $before);
-                    fclose($h);
-                }
+        if (!$duplicate) {
+            $store->begin($filename, $total_chunks, $total_size);
+            if (!$store->put($chunk_index, $chunk_tmp, $chunk_size)) {
+                $free = function_exists('disk_free_space') ? @disk_free_space($store->dir()) : false;
+                $store->unlock();
+                wp_send_json_error(Errors::report(
+                    ($free !== false && $free < $chunk_size * 4) ? 'upload_disk_full' : 'upload_failed',
+                    sprintf('Storing chunk %d (%d bytes) failed.', $chunk_index, $chunk_size),
+                    ['upload_id' => $upload_id, 'free_bytes' => $free === false ? 'unknown' : (int) $free]
+                ));
             }
-            $free = function_exists('disk_free_space') ? @disk_free_space($chunk_dir) : false;
-            flock($lock, LOCK_UN);
-            fclose($lock);
-            wp_send_json_error(Errors::report(
-                ($free !== false && $free < $size * 4) ? 'upload_disk_full' : 'upload_failed',
-                sprintf('Appending chunk %d failed: wrote %s of %d bytes.', $chunk_index, $copied === false ? 'false' : (string) (int) $copied, $size),
-                ['upload_id' => $upload_id, 'free_bytes' => $free === false ? 'unknown' : (int) $free]
-            ));
         }
 
-        $state = [
-            'filename' => $filename,
-            'total'    => $total_chunks,
-            'received' => $chunk_index + 1,
-            'bytes'    => $before + $size,
-            'updated'  => time(),
-        ];
-        $this->save_upload_state($chunk_dir, $state);
-
-        if ($chunk_index < $total_chunks - 1) {
-            flock($lock, LOCK_UN);
-            fclose($lock);
-            wp_send_json_success(['chunk_index' => $chunk_index, 'assembled' => false, 'next_index' => $chunk_index + 1]);
+        if (!$store->complete()) {
+            $next = $store->received();
+            $store->unlock();
+            $reply = ['chunk_index' => $chunk_index, 'assembled' => false, 'next_index' => $next];
+            if ($duplicate) {
+                $reply['duplicate'] = true;
+            }
+            wp_send_json_success($reply);
         }
 
-        // Last chunk: verify and move into storage. A rename, not a copy.
-        $error = null;
-        $dest  = $this->finish_upload($part, $filename, $error);
+        $this->assemble_upload($store, $chunk_index);
+    }
 
-        if ($dest === null) {
-            flock($lock, LOCK_UN);
-            fclose($lock);
-            $this->remove_chunk_dir($chunk_dir);
+    /**
+     * Carry on joining an upload whose chunks are all in. The browser calls
+     * this after a reply that said "assembling".
+     */
+    public function handle_upload_finish(): void {
+        if (!check_ajax_referer('sitessaver_nonce', 'nonce', false)) {
+            wp_send_json_error(['message' => __('Security check failed.', 'sitessaver')], 403);
+        }
+        if (!current_user_can(sitessaver_capability())) {
+            wp_send_json_error(['message' => __('Permission denied.', 'sitessaver')], 403);
+        }
+
+        // The raw id must already be exactly valid: nothing is stripped to make it fit.
+        $upload_id = (string) filter_input(INPUT_POST, 'upload_id', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^[a-z0-9]{8,32}\z/']]);
+        if (!Chunk_Store::valid_id($upload_id)) {
+            wp_send_json_error(Errors::payload('upload_page_outdated', 'Invalid upload ID.'), 400);
+        }
+        $store = Chunk_Store::open($upload_id, false);
+        if ($store === null) {
+            wp_send_json_error(Errors::payload('upload_interrupted', 'Unknown upload ' . $upload_id), 400);
+        }
+        if (!$store->lock()) {
+            // Another request is joining it right now.
+            wp_send_json_success(['assembled' => false, 'assembling' => true]);
+        }
+        if ($store->assembled_file() !== '') {
+            $store->unlock();
+            $this->send_upload_done($store, $store->total() - 1);
+        }
+        if (!$store->complete()) {
+            $next = $store->received();
+            $store->unlock();
+            wp_send_json_error(array_merge(
+                Errors::payload('upload_interrupted', 'Chunks missing from ' . $next . '.'),
+                ['next_index' => $next]
+            ), 409);
+        }
+        $this->assemble_upload($store, $store->total() - 1);
+    }
+
+    /**
+     * Join the chunks for up to about 20 seconds (less on a host with a
+     * short time limit) and reply. The lock must be held; it is released.
+     */
+    private function assemble_upload(Chunk_Store $store, int $chunk_index): void {
+        $limit    = sitessaver_time_limit();
+        $budget   = $limit > 0 ? max(5, min(20, intdiv($limit, 2))) : 20;
+        $error    = null;
+        $result   = $store->assemble(time() + $budget, $error);
+        $state    = $store->state();
+        $store->unlock();
+
+        if ($result === 'pending') {
+            wp_send_json_success(['chunk_index' => $chunk_index, 'assembled' => false, 'assembling' => true, 'next_index' => $store->total()]);
+        }
+
+        if ($result === 'failed') {
+            $store->discard();
             wp_send_json_error(Errors::report(
                 $error === 'not_zip' ? 'upload_not_zip' : 'upload_failed',
                 'Finishing the upload failed: ' . (string) $error,
-                ['upload_id' => $upload_id, 'bytes' => $state['bytes'], 'file' => $filename]
+                ['upload_id' => $store->id(), 'file' => (string) ($state['filename'] ?? '')]
             ));
         }
 
-        $state['assembled_file'] = basename($dest);
-        $this->save_upload_state($chunk_dir, $state);
-
-        flock($lock, LOCK_UN);
-        fclose($lock);
-
         Log::info('upload_complete', 'Backup uploaded.', [
-            'file'   => basename($dest),
-            'size'   => size_format((int) $state['bytes']),
-            'chunks' => $total_chunks,
+            'file'   => $store->assembled_file(),
+            'size'   => size_format((int) ($state['bytes'] ?? 0)),
+            'chunks' => $store->total(),
         ]);
+        $this->send_upload_done($store, $chunk_index);
+    }
 
+    /** Reply for an upload that is ready to restore. */
+    private function send_upload_done(Chunk_Store $store, int $chunk_index): void {
         wp_send_json_success([
             'chunk_index'    => $chunk_index,
             'assembled'      => true,
-            'assembled_file' => basename($dest),
+            'assembled_file' => $store->assembled_file(),
             'message'        => __('Upload complete.', 'sitessaver'),
         ]);
     }
@@ -1547,93 +1484,20 @@ final class Ajax {
             wp_send_json_error(['message' => __('Permission denied.', 'sitessaver')], 403);
         }
 
-        $upload_id = sanitize_key(wp_unslash($_POST['upload_id'] ?? ''));
-        if (empty($upload_id) || !preg_match('/^[a-z0-9]{8,32}$/', $upload_id)) {
+        // The raw id must already be exactly valid: nothing is stripped to make it fit.
+        $upload_id = (string) filter_input(INPUT_POST, 'upload_id', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^[a-z0-9]{8,32}\z/']]);
+        if (!Chunk_Store::valid_id($upload_id)) {
             wp_send_json_error(Errors::payload('upload_page_outdated', 'Invalid upload ID.'), 400);
         }
 
-        $state = $this->upload_state(sitessaver_temp_dir() . '/chunks/' . $upload_id);
+        $store = Chunk_Store::open($upload_id, false);
+        $file  = $store ? $store->assembled_file() : '';
 
         wp_send_json_success([
-            'received'       => (int) ($state['received'] ?? 0),
-            'total'          => (int) ($state['total'] ?? 0),
-            'assembled_file' => $state['assembled_file'] ?? null,
+            'received'       => $store ? $store->received() : 0,
+            'total'          => $store ? $store->total() : 0,
+            'assembled_file' => $file !== '' ? $file : null,
         ]);
-    }
-
-    /**
-     * Validate the finished .part file and move it into the storage dir.
-     *
-     * @return string|null Final path, or null with $error set.
-     */
-    private function finish_upload(string $part, string $filename, ?string &$error): ?string {
-        $handle = @fopen($part, 'rb');
-        if (!$handle) {
-            $error = 'part file missing';
-            return null;
-        }
-        $header = fread($handle, 4);
-        fclose($handle);
-
-        // PK\x03\x04 = local file header, PK\x05\x06 = empty archive.
-        if ($header !== "PK\x03\x04" && $header !== "PK\x05\x06") {
-            $error = 'not_zip';
-            return null;
-        }
-
-        $dir  = sitessaver_storage_dir();
-        // Always a fresh random tail (see sitessaver_safe_stored_name()).
-        $dest = $dir . '/' . sitessaver_unique_stored_name($filename);
-
-        if (@rename($part, $dest)) {
-            return $dest;
-        }
-
-        // Different filesystem (unusual): fall back to a streamed copy.
-        $in  = @fopen($part, 'rb');
-        $out = @fopen($dest, 'wb');
-        $ok  = $in && $out && stream_copy_to_stream($in, $out) !== false;
-        if ($in) {
-            fclose($in);
-        }
-        if ($out) {
-            fclose($out);
-        }
-        if (!$ok) {
-            @unlink($dest);
-            $error = 'could not move upload into ' . $dir;
-            return null;
-        }
-        @unlink($part);
-        return $dest;
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function upload_state(string $chunk_dir): array {
-        $file = $chunk_dir . '/state.json';
-        if (!is_readable($file)) {
-            return [];
-        }
-        $state = json_decode((string) file_get_contents($file), true);
-        return is_array($state) ? $state : [];
-    }
-
-    /**
-     * @param array<string, mixed> $state
-     */
-    private function save_upload_state(string $chunk_dir, array $state): void {
-        file_put_contents($chunk_dir . '/state.json', wp_json_encode($state), LOCK_EX);
-    }
-
-    /**
-     * Remove a chunk directory and all its contents.
-     */
-    private function remove_chunk_dir(string $dir): void {
-        // sitessaver_rm_recursive() also removes dotfiles (.lock) and does
-        // not depend on GLOB_BRACE, which musl-based PHP builds lack.
-        sitessaver_rm_recursive($dir);
     }
 
     /**
@@ -1647,13 +1511,16 @@ final class Ajax {
             wp_send_json_error(['message' => __('Permission denied.', 'sitessaver')], 403);
         }
 
-        $upload_id = sanitize_key(wp_unslash($_POST['upload_id'] ?? ''));
-        if (empty($upload_id) || !preg_match('/^[a-z0-9]{8,32}$/', $upload_id)) {
-            wp_send_json_error(['message' => __('Invalid upload ID.', 'sitessaver')]);
+        // The raw id must already be exactly valid: nothing is stripped to make it fit.
+        $upload_id = (string) filter_input(INPUT_POST, 'upload_id', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^[a-z0-9]{8,32}\z/']]);
+        if (!Chunk_Store::valid_id($upload_id)) {
+            wp_send_json_error(['message' => __('Invalid upload ID.', 'sitessaver')], 400);
         }
 
-        $chunk_dir = sitessaver_temp_dir() . '/chunks/' . $upload_id;
-        $this->remove_chunk_dir($chunk_dir);
+        $store = Chunk_Store::open($upload_id, false);
+        if ($store !== null) {
+            $store->discard();
+        }
 
         wp_send_json_success(['message' => __('Chunks cleaned up.', 'sitessaver')]);
     }
@@ -1809,7 +1676,7 @@ final class Ajax {
         $token = sanitize_text_field(wp_unslash($_POST['token'] ?? ''));
 
         $job = Restore_Job::get($id);
-        if ($job === null || !Restore_Job::verify_token($job, $token)) {
+        if ($job === null || !Restore_Job::verify_token($job, $token) || (int) ($job['blog_id'] ?? 0) !== get_current_blog_id()) {
             wp_send_json_error(['message' => 'Unknown restore job.'], 404);
         }
 
@@ -1854,11 +1721,7 @@ final class Ajax {
             wp_die(esc_html__('Permission denied.', 'sitessaver'), '', ['response' => 403]);
         }
 
-        nocache_headers();
-        header('Content-Type: text/plain; charset=utf-8');
-        header('Content-Disposition: attachment; filename="sitessaver-log-' . gmdate('Ymd-His') . '.txt"');
-        echo Log::as_text(); // phpcs:ignore WordPress.Security.EscapeOutput -- plain-text download.
-        exit;
+        Backup_Download::send_text('sitessaver-log-' . gmdate('Ymd-His') . '.txt', Log::as_text());
     }
 
     public function handle_log_clear(): void {

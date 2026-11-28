@@ -4,6 +4,29 @@ All notable changes to **SitesSaver** will be documented in this file. The forma
 
 ---
 
+## [1.6.5] - 2026-11-28
+
+### Changed: uploads in short pieces
+
+- An uploaded backup is stored piece by piece and joined once every piece is in. Large uploads finish over several short requests.
+- The piece size follows the server's upload limit, so a host with a low limit no longer refuses the upload.
+- Upload ids and sizes from the browser are checked strictly. A request that does not match is refused.
+
+### Changed: a stricter restore
+
+- A restore checks each database statement in full and refuses any that reads other tables, writes files or changes how quoted values are read.
+- A restore no longer adds MIME type rules to uploads/.htaccess. A block added by an earlier version is removed once after the update.
+- A damaged backup no longer stays locked on Windows servers after a failed restore, so it can be deleted or renamed right away.
+
+### Fixed: storage folder check
+
+- The backup folder check no longer mistakes a folder next to wp-content (such as wp-content-backups) for one inside it.
+
+### Changed: smaller things
+
+- The Remix Icon credit links to remixicon.com, and the icon styles only apply on SitesSaver screens.
+- Updates from GitHub keep working as before: the download is checked against the SHA-256 checksum GitHub publishes, and the files 1.6.1 or older left in the storage folder are still removed once.
+
 ## [1.6.4] - 2026-11-23
 
 ### Changed: a restore only does what a SitesSaver backup needs

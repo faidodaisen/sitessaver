@@ -86,8 +86,8 @@ final class Export {
     }
 
     /**
-     * Progress-job id for the remote upload of an export. Google Drive keeps
-     * its 1.5.x id so a tab opened before an update still polls the right key.
+     * Progress-job id for the remote upload of an export. Google Drive has
+     * its own id format, which an open tab polls.
      */
     public static function remote_job_id(string $uid, string $remote): string {
         return $remote === 'gdrive' || $remote === '' ? self::gdrive_job_id($uid) : 'exp_' . $remote . '_' . $uid;
@@ -359,10 +359,20 @@ final class Export {
         if (self::$lock_handle !== null) {
             return true;
         }
+        // Only a real export (id made by start(), status saved) gets a lock
+        // file; the id also names that file.
+        if (!self::valid_uid($uid) || self::get_status($uid) === []) {
+            return false;
+        }
         if (!is_dir(sitessaver_temp_dir())) {
             wp_mkdir_p(sitessaver_temp_dir());
         }
-        $h = @fopen(sitessaver_temp_dir() . '/' . sanitize_file_name($uid) . '.lock', 'c');
+        // Built from the temp folder and an id checked above: a local file.
+        $local_lock_file = sitessaver_temp_dir() . '/' . $uid . '.lock';
+        if (wp_is_stream($local_lock_file) || !sitessaver_path_within((string) realpath(dirname($local_lock_file)), (string) realpath(sitessaver_storage_root()))) {
+            return true; // cannot lock here: behave as before
+        }
+        $h = @fopen($local_lock_file, 'c');
         if ($h === false) {
             return true; // cannot lock on this filesystem: behave as before
         }
@@ -372,6 +382,11 @@ final class Export {
         }
         self::$lock_handle = $h;
         return true;
+    }
+
+    /** Is this an export id as start() makes them (exp_ + 20 letters or digits)? */
+    public static function valid_uid(string $uid): bool {
+        return (bool) preg_match('/^exp_[A-Za-z0-9]{20}\z/', $uid);
     }
 
     public static function unlock(): void {
@@ -699,9 +714,8 @@ final class Export {
         sitessaver_protect_directory(sitessaver_temp_dir());
 
         // Chain tracking is opt-in, and only the scheduler opts in. A manual
-        // export from the Export screen therefore behaves EXACTLY as it did
-        // before incremental backups existed: full contents, no index built,
-        // no chain touched. Someone reaching for the Export button wants a
+        // export from the Export screen is always a plain full backup: full
+        // contents, no index built, no chain touched. Someone reaching for the Export button wants a
         // file they can restore on its own.
         $plan = !empty($options['track_chain'])
             ? Index::plan($options)
@@ -735,8 +749,8 @@ final class Export {
      * `pending` and the caller re-enters finalize later; with no deadline (the
      * background worker) it runs the upload to completion in one go.
      *
-     * Google Drive keeps its 1.5.x status key (`gdrive_state`) so an upload
-     * in flight across a plugin update resumes instead of restarting.
+     * Google Drive keeps its state under `gdrive_state`, so an upload in
+     * flight resumes instead of restarting.
      *
      * @param array<string, mixed> $status
      * @return array{success?: bool, message?: string, pending?: bool, progress?: int}
@@ -1144,7 +1158,7 @@ final class Export {
 
                         $result['remotes'] = array_values($done);
                         $result['remote']  = $done[$route['remote']];
-                        // 1.5.x keys, still read by the Drive UI and the scheduler.
+                        // Drive keys, read by the Drive UI and the scheduler.
                         if (isset($done['gdrive'])) {
                             $result['gdrive'] = ['success' => $done['gdrive']['success'], 'message' => $done['gdrive']['message']];
                             if ($done['gdrive']['success']) {
@@ -1233,7 +1247,7 @@ final class Export {
     }
 
     /**
-     * Run a full site export (Legacy/Cron wrapper).
+     * Run a full site export in one call.
      */
     public static function run(array $options = []): array {
         $status = self::start($options);
@@ -1281,9 +1295,7 @@ final class Export {
             'options'       => $options,
         ];
 
-        // Chain facts are added ONLY for a chain-tracked run. A manual export
-        // therefore writes byte-for-byte the manifest it always did, and an
-        // older SitesSaver reading it sees nothing new. Readers default
+        // Chain facts are added ONLY for a chain-tracked run. Readers default
         // backup_type to 'full', so an absent block means "restores alone".
         if (!empty($options['track_chain'])) {
             $manifest['backup_type']  = (string) ($plan['type'] ?? 'full');
@@ -1346,9 +1358,8 @@ final class Export {
             }
         }
 
-        // A run started before the update may have staged a copy of this
-        // area in temp_dir; the list replaces it, so drop it to avoid
-        // duplicate names in the ZIP.
+        // A staged copy of this area in temp_dir would duplicate names in
+        // the ZIP; the list replaces it, so drop it.
         $staged = $temp_dir . '/' . rtrim($prefix, '/');
         if (is_dir($staged)) {
             self::remove_directory($staged);
@@ -1431,7 +1442,7 @@ final class Export {
     private static function seal_index(string $temp_dir, string $backup_name, array $options, array $plan): void {
         if (empty($options['track_chain'])) {
             // No chain tracking: leave the shards out of the archive and keep
-            // the manifest exactly as a pre-1.4.0 full backup's.
+            // the manifest of a plain full backup.
             self::remove_directory($temp_dir . '/.ssindex');
             return;
         }

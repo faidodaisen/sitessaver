@@ -163,21 +163,14 @@ final class Database {
         // Get all tables with the WP prefix (escaped LIKE to avoid `_` wildcard
         // accidentally matching neighbouring-prefix tables).
         //
-        // MULTISITE WARNING (do not revert without re-reading this): a plain
-        // `LIKE {$wpdb->prefix}%` is only safe on a single-site install. On
-        // multisite the network's MAIN site (blog ID 1) uses the bare base
-        // prefix (e.g. `wp_`) with NO numeric suffix, and every subsite's
-        // tables (`wp_2_posts`, `wp_3_options`, ...) also start with that
-        // same literal string, because the subsite prefix is
-        // `{base_prefix}{blog_id}_`. A LIKE match on `wp_%` therefore also
-        // matches `wp_2_%`, `wp_3_%`, etc. Exporting the main site with the
-        // old query silently vacuumed every OTHER subsite's content and DB
-        // credentials-adjacent tables into one archive, and also pulled in
-        // the ms-global tables (wp_users, wp_usermeta, wp_blogs, wp_site,
-        // wp_sitemeta, wp_signups, wp_blogmeta), which then got a blind
-        // `DROP TABLE IF EXISTS` + reinsert on restore, silently wiping every
-        // OTHER site's users/blogs list too. tables_for_current_site() scopes
-        // this correctly for both the main site and any subsite.
+        // Multisite: a plain `LIKE {$wpdb->prefix}%` is only safe on a
+        // single-site install. The network's main site (blog ID 1) uses the
+        // bare base prefix (e.g. `wp_`) and every subsite's tables
+        // (`wp_2_posts`, ...) start with that same string, so `wp_%` would
+        // also take every other subsite's tables and the network tables
+        // (wp_users, wp_blogs, wp_site, ...), and a restore would then drop
+        // and reload them. tables_for_current_site() scopes this correctly
+        // for both the main site and any subsite.
         // (Applied in export_resumable(), which builds the table list.)
     }
 
@@ -258,8 +251,8 @@ final class Database {
      * ms-global tables). Without this, a DROP TABLE IF EXISTS in the dump
      * silently destroys another site's data on the same network the moment
      * an admin imports what looks like an ordinary single-site backup,
-     * e.g. a backup taken by an older version without table scoping, or one copied
-     * from a different subsite's Backups list.
+     * e.g. a backup without table scoping, or one copied from a different
+     * subsite's Backups list.
      *
      * Cheap line scan, not the full tokenizer: the dump format is generated
      * by export_table() above and always emits `-- Table: {name}` directly
@@ -410,7 +403,7 @@ final class Database {
         // or deleted mid-dump, which OFFSET is not even when ordered.
         //
         // Tables without a usable single-column key fall back to OFFSET
-        // (unordered), which is no worse than before.
+        // (unordered).
         $rows_done = (int) ($cursor['rows'] ?? 0);
         $last_key  = isset($cursor['key']) ? (string) $cursor['key'] : null;
         $offset    = (int) ($cursor['offset'] ?? 0);
@@ -631,8 +624,8 @@ final class Database {
                 throw $e;
             }
             // This dump cannot be staged (a table outside the site's prefix,
-            // or a name too long once staged). Import it directly, exactly as
-            // before staging existed.
+            // or a name too long once staged). Import it directly into the
+            // live tables.
             self::discard_staging(self::$failed_state);
             Log::warning('restore_staging_skipped', $e->getMessage() . ' Restoring directly into the live tables instead.');
             $opt['stage'] = false;
@@ -673,6 +666,10 @@ final class Database {
      * import). Everything else (users, grants, files, other databases,
      * routines, triggers, events) is refused.
      *
+     * Besides the table at the head, the whole statement is checked with
+     * quoted values and comments taken out: no SELECT, no file output, no
+     * table name outside the restore and no name with a database in front.
+     *
      * @return string|null The table the statement creates, or null.
      * @throws \RuntimeException STATEMENT_REFUSED when the statement is not allowed.
      */
@@ -696,6 +693,12 @@ final class Database {
             }
             return $name;
         };
+
+        $code = self::sql_code($s);
+        if ($code === null) {
+            $deny('unfinished quote or comment');
+        }
+        self::check_code((string) $code, $prefix, $deny);
 
         if (preg_match('/^SET\s+(.*)$/is', $s, $m)) {
             if (preg_match('/^(?:GLOBAL|PERSIST|PERSIST_ONLY|PASSWORD|ROLE|DEFAULT\s+ROLE|RESOURCE\s+GROUP)\b|@@(?:GLOBAL|PERSIST)/i', $m[1]) || preg_match('/,\s*(?:GLOBAL|PERSIST)\b/i', $m[1])) {
@@ -728,10 +731,8 @@ final class Database {
             return $table($m);
         }
         if (preg_match('/^ALTER\s+(?:ONLINE\s+|IGNORE\s+)*TABLE\s+' . $id . '(?!\s*\.)/i', $s, $m)) {
-            if (preg_match('/\bRENAME\b(?!\s+(?:COLUMN|INDEX|KEY)\b)/i', $s)) {
-                $deny('ALTER TABLE RENAME');
-            }
             $table($m);
+            self::check_alter_specs((string) $code, $deny);
             return null;
         }
         if (preg_match('/^(?:INSERT|REPLACE)\s+(?:(?:LOW_PRIORITY|DELAYED|HIGH_PRIORITY|IGNORE)\s+)*(?:INTO\s+)?' . $id . '(?!\s*\.)/i', $s, $m)) {
@@ -752,6 +753,198 @@ final class Database {
         }
         $deny(strtoupper((string) strtok($s, " \t\r\n(")));
         return null;
+    }
+
+    /**
+     * The statement without quoted values and comments.
+     *
+     * Each 'value' or "value" becomes '' and each `name` becomes `q<hex>`,
+     * so no keyword can hide inside them. The body of a /*!NNNNN ... *\/
+     * version comment is kept, because MySQL runs it.
+     *
+     * @return string|null Null when a quote or comment is not closed.
+     */
+    public static function sql_code(string $s): ?string {
+        $out = '';
+        $n   = strlen($s);
+        $i   = 0;
+        $ver = false;
+        while ($i < $n) {
+            $j    = $i + strcspn($s, "'\"`/-#*", $i);
+            $out .= substr($s, $i, $j - $i);
+            if ($j >= $n) {
+                break;
+            }
+            $c    = $s[$j];
+            $next = $j + 1 < $n ? $s[$j + 1] : '';
+            if ($c === "'" || $c === '"') {
+                $k = $j + 1;
+                while (true) {
+                    $k += strcspn($s, $c . '\\', $k);
+                    if ($k >= $n) {
+                        return null;
+                    }
+                    if ($s[$k] === '\\') {
+                        $k += 2;
+                        continue;
+                    }
+                    if ($k + 1 < $n && $s[$k + 1] === $c) {
+                        $k += 2;
+                        continue;
+                    }
+                    break;
+                }
+                $out .= $c . $c;
+                $i    = $k + 1;
+            } elseif ($c === '`') {
+                $k    = $j + 1;
+                $name = '';
+                while (true) {
+                    $e = strpos($s, '`', $k);
+                    if ($e === false) {
+                        return null;
+                    }
+                    $name .= substr($s, $k, $e - $k);
+                    if ($e + 1 < $n && $s[$e + 1] === '`') {
+                        $name .= '`';
+                        $k     = $e + 2;
+                        continue;
+                    }
+                    break;
+                }
+                $out .= '`q' . bin2hex($name) . '`';
+                $i    = $e + 1;
+            } elseif ($c === '/' && $next === '*') {
+                if (preg_match('/\G\/\*M?!\d*/', $s, $m, 0, $j)) {
+                    if ($ver) {
+                        return null;
+                    }
+                    $ver  = true;
+                    $out .= ' ';
+                    $i    = $j + strlen($m[0]);
+                } else {
+                    $e = strpos($s, '*/', $j + 2);
+                    if ($e === false) {
+                        return null;
+                    }
+                    $out .= ' ';
+                    $i    = $e + 2;
+                }
+            } elseif ($c === '*' && $next === '/' && $ver) {
+                $ver  = false;
+                $out .= ' ';
+                $i    = $j + 2;
+            } elseif ($c === '#' || ($c === '-' && $next === '-' && ($j + 2 >= $n || ctype_space($s[$j + 2]) || ord($s[$j + 2]) < 32))) {
+                $e    = strpos($s, "\n", $j);
+                $out .= ' ';
+                $i    = $e === false ? $n : $e + 1;
+            } else {
+                $out .= $c;
+                $i    = $j + 1;
+            }
+        }
+        return $ver ? null : $out;
+    }
+
+    /** Words a dump never has outside quoted values. */
+    private const REFUSED_WORDS = 'SELECT|UNION|OUTFILE|DUMPFILE|INFILE|EXCHANGE|RENAME|TABLESPACE|DISCARD|IMPORT|DIRECTORY|CONNECTION|LOAD_FILE|SLEEP|BENCHMARK|SYS_EXEC|SYS_EVAL|HANDLER|PREPARE|EXECUTE';
+
+    /** Storage engines that read other tables, files or servers. */
+    private const REFUSED_ENGINES = 'FEDERATED|FEDERATEDX|CONNECT|SPIDER|MERGE|MRG_MYISAM|OQGRAPH|SEQUENCE|S3|BLACKHOLE';
+
+    /**
+     * Rules for the whole statement (see sql_code()): refused words and
+     * engines, names with a database in front, and every name used as a
+     * table (after INTO, TABLE, REFERENCES, JOIN, UPDATE, LIKE) must
+     * start with $prefix.
+     */
+    private static function check_code(string $code, string $prefix, callable $deny): void {
+        if (preg_match('/(?<![\w$])(' . self::REFUSED_WORDS . ')(?![\w$])/i', $code, $m)) {
+            $deny(strtoupper($m[1]));
+        }
+        if (preg_match('/(?<![\w$])ENGINE\s*=?\s*(' . self::REFUSED_ENGINES . ')(?![\w$])/i', $code, $m)) {
+            $deny('ENGINE ' . strtoupper($m[1]));
+        }
+        if (preg_match('/(?<![\w$@.])(?:`q[0-9a-f]*`|[A-Za-z_$][\w$]*)\s*\.\s*(?:`|[A-Za-z_$])/', $code)) {
+            $deny('name with a database in front');
+        }
+        if (!preg_match_all('/(?<![\w$`])(INTO|TABLES?|REFERENCES|JOIN|STRAIGHT_JOIN|UPDATE|LIKE)(?![\w$])((?:\s+(?:LOW_PRIORITY|HIGH_PRIORITY|DELAYED|IGNORE|QUICK|IF|NOT|EXISTS)(?![\w$]))*)\s*(?:`q([0-9a-f]*)`|([A-Za-z_$][\w$]*)|(.?))/is', $code, $all, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+            return;
+        }
+        foreach ($all as $m) {
+            $word = strtoupper($m[1][0]);
+            if ($word === 'UPDATE' && preg_match('/(?<![\w$])(?:ON|KEY|FOR)\s*$/i', substr($code, 0, (int) $m[1][1]))) {
+                continue;
+            }
+            $quoted = isset($m[3]) && $m[3][1] >= 0;
+            $bare   = isset($m[4]) && $m[4][1] >= 0 && $m[4][0] !== '';
+            if (!$quoted && !$bare) {
+                if ($word === 'LIKE' || (isset($m[5]) && $m[5][0] === '')) {
+                    continue;
+                }
+                $deny($word . ' without a table name');
+            }
+            $name = $quoted ? (string) hex2bin($m[3][0]) : $m[4][0];
+            if ($prefix === '' || !str_starts_with($name, $prefix)) {
+                $deny('table ' . $name . ' is outside the restore');
+            }
+        }
+    }
+
+    /**
+     * ALTER TABLE may only change columns, keys, the engine, the
+     * character set or AUTO_INCREMENT, or turn keys off and on.
+     */
+    private static function check_alter_specs(string $code, callable $deny): void {
+        if (preg_match('/(?<![\w$])(PARTITION|PARTITIONS|WITH|REMOVE|COALESCE|REORGANIZE|TRUNCATE|ANALYZE|OPTIMIZE|REBUILD|REPAIR|CHECK)(?![\w$])/i', $code, $m)) {
+            $deny('ALTER TABLE ' . strtoupper($m[1]));
+        }
+        $rest = (string) preg_replace('/^\s*ALTER\s+(?:(?:ONLINE|IGNORE)\s+)*TABLE\s+(?:`q[0-9a-f]*`|[\w$]+)/i', '', $code, 1);
+        $rest = trim($rest);
+        if ($rest === '') {
+            return;
+        }
+        $specs = [];
+        $depth = 0;
+        $cur   = '';
+        $len   = strlen($rest);
+        for ($i = 0; $i < $len; $i++) {
+            $c = $rest[$i];
+            if ($c === '(') {
+                $depth++;
+            } elseif ($c === ')') {
+                $depth--;
+            } elseif ($c === ',' && $depth === 0) {
+                $specs[] = trim($cur);
+                $cur     = '';
+                continue;
+            }
+            $cur .= $c;
+        }
+        $specs[] = trim($cur);
+        $allowed = '/^(?:(?:ADD|MODIFY|CHANGE|DROP)(?![\w$])|ENGINE(?![\w$])|AUTO_INCREMENT(?![\w$])|COLLATE(?![\w$])|CHARSET(?![\w$])|CHARACTER\s+SET(?![\w$])|DEFAULT\s+(?:CHARSET|CHARACTER\s+SET|COLLATE)(?![\w$])|CONVERT\s+TO\s+CHARACTER\s+SET(?![\w$])|(?:DISABLE|ENABLE)\s+KEYS\s*$|ROW_FORMAT(?![\w$])|COMMENT(?![\w$]))/i';
+        foreach ($specs as $spec) {
+            if (!preg_match($allowed, $spec)) {
+                $deny('ALTER TABLE ' . strtoupper((string) strtok($spec, " \t\r\n(=")));
+            }
+        }
+    }
+
+    /**
+     * A dump's SET may not switch the session to a mode or character set
+     * in which MySQL would read quotes differently from sql_code().
+     *
+     * @throws \RuntimeException STATEMENT_REFUSED
+     */
+    private static function assert_session_safe(\wpdb $wpdb): void {
+        $mode = strtoupper((string) $wpdb->get_var('SELECT @@SESSION.sql_mode'));
+        $cs   = strtolower((string) $wpdb->get_var('SELECT @@SESSION.character_set_client'));
+        if (preg_match('/NO_BACKSLASH_ESCAPES|ANSI_QUOTES/', $mode) || ($cs !== '' && !in_array($cs, ['utf8', 'utf8mb3', 'utf8mb4', 'latin1', 'ascii', 'binary'], true))) {
+            // Put the session back so the clean-up after this error runs safely.
+            $wpdb->query("SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO'");
+            $wpdb->set_charset($wpdb->dbh, $wpdb->charset, $wpdb->collate);
+            throw new \RuntimeException('The backup\'s database file has a statement SitesSaver does not run during a restore (it changes how quoted values are read: SQL mode or character set).', self::STATEMENT_REFUSED);
+        }
     }
 
     /** Seconds between persisted import cursors inside a slice. */
@@ -952,6 +1145,7 @@ final class Database {
             foreach ((array) $state['session'] as $set) {
                 $wpdb->query((string) $set); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- SET statements re-applied from the backup dump being restored by an administrator; whole statements, nothing to bind.
             }
+            self::assert_session_safe($wpdb);
             fseek($handle, (int) $state['offset']);
         }
 
@@ -1375,13 +1569,16 @@ final class Database {
 
         // Head of statement.
         $sql = (string) preg_replace(
-            '/^(\s*(?:DROP\s+TABLE(?:\s+IF\s+EXISTS)?|CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?|ALTER\s+TABLE|LOCK\s+TABLES|INSERT\s+(?:IGNORE\s+)?INTO|REPLACE\s+INTO)\s+`)' . $q . '/i',
+            '/^(\s*(?:\/\*!\d*\s*)?(?:DROP\s+TABLE(?:\s+IF\s+EXISTS)?|CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?|ALTER\s+TABLE|LOCK\s+TABLES|INSERT\s+(?:IGNORE\s+)?INTO|REPLACE\s+INTO)\s+`)' . $q . '/i',
             '${1}' . $to,
             $sql,
             1
         );
 
-        // Foreign keys inside CREATE TABLE point at other prefixed tables.
+        // Foreign keys point at other prefixed tables.
+        if (preg_match('/^\s*ALTER\s+TABLE/i', $sql)) {
+            $sql = (string) preg_replace('/(REFERENCES\s+`)' . $q . '/i', '${1}' . $to, $sql);
+        }
         if (preg_match('/^\s*CREATE\s+TABLE/i', $sql)) {
             $create_end = strpos($sql, ') ENGINE');
             $head = $create_end === false ? $sql : substr($sql, 0, $create_end);
@@ -1525,13 +1722,6 @@ final class Database {
             $trimmed = self::rewrite_table_prefix($trimmed, self::$prefix_from, self::$prefix_to);
         }
 
-        // Session settings are replayed at the start of every later slice.
-        if (preg_match('/^SET\s/i', $trimmed) && strlen($trimmed) < 512) {
-            $session   = (array) ($state['session'] ?? []);
-            $session[] = $trimmed;
-            $state['session'] = array_values(array_slice(array_unique($session), -20));
-        }
-
         $staging   = !empty($state['stage']);
         $table     = self::check_statement($trimmed, $staging ? (string) $state['S'] : ((string) ($state['final'] ?? '') !== '' ? (string) $state['final'] : (string) $wpdb->prefix));
         $is_create = $table !== null;
@@ -1540,7 +1730,7 @@ final class Database {
             if (strlen($table) > 64) {
                 throw new \RuntimeException(sprintf('Table name %s is too long to stage.', $table), self::STAGING_UNSUPPORTED);
             }
-            if ($is_create) {
+            if ($is_create || preg_match('/^ALTER\s/i', $trimmed)) {
                 // Foreign key names are unique per database: the staged copy
                 // must not reuse the live table's. MySQL names them itself.
                 $trimmed = (string) preg_replace('/CONSTRAINT\s+`(?:[^`]|``)+`\s+FOREIGN\s+KEY/i', 'FOREIGN KEY', $trimmed);
@@ -1590,6 +1780,16 @@ final class Database {
                 }
             }
             return;
+        }
+
+        // Session settings are replayed at the start of every later slice.
+        if (preg_match('/^(?:\/\*!\d*\s*)?SET\s/i', $trimmed)) {
+            self::assert_session_safe($wpdb);
+            if (strlen($trimmed) < 512) {
+                $session   = (array) ($state['session'] ?? []);
+                $session[] = $trimmed;
+                $state['session'] = array_values(array_slice(array_unique($session), -20));
+            }
         }
 
         if ($staging && $is_create && $table !== null) {
@@ -1646,6 +1846,7 @@ final class Database {
             foreach ((array) ($state['session'] ?? []) as $set) {
                 $wpdb->query((string) $set); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- dump SETs.
             }
+            self::assert_session_safe($wpdb);
             if (strlen($sql) >= self::max_packet($wpdb)) {
                 return false; // retrying cannot help: the statement itself is too big
             }
@@ -1821,10 +2022,10 @@ final class Database {
         // with `home_url = https://old.com` but the backup's DB can
         // legitimately contain HTTP variants (hardcoded assets, CDN
         // fallbacks, plugins that force-regenerate URLs). When migrating
-        // to a local dev site on HTTP (such as http://example.test),
+        // to a site that only serves HTTP,
         // the replacer must swap BOTH `https://old.com` AND `http://old.com`
         // to the destination's canonical URL, otherwise a page builder renders
-        // `<img src="https://example.test/...">` on a server that only
+        // `<img src="https://new-site/...">` on a server that only
         // answers HTTP, and the browser shows a broken image.
         //
         // We derive bare hosts from both old_url and new_url, then build
@@ -1859,7 +2060,7 @@ final class Database {
     /**
      * Build the full replacement map. Returns [from => to, ...] with:
      *   - scheme variants: https://, http://, and protocol-relative //
-     *   - bare host variant (old.example.com to new.test)
+     *   - bare host variant (old host to new host)
      *   - JSON-escaped variants (forward slashes as \/ )
      *   - trailing-slash variants dropped (str_replace is substring-based)
      *
@@ -1898,13 +2099,11 @@ final class Database {
             return [];
         }
 
-        // Short-pattern safety: refuse to rewrite a bare hostname that
-        // contains no dot (e.g. `localhost`). Substring-matching against
-        // `localhost` would catch it inside any longer word and produce
-        // destructive collisions (`localhost.example.com`, or the string
-        // `localhost` mentioned in prose). A real WordPress site URL always
-        // has either a TLD dot or an explicit port; for the latter, users
-        // should keep in the source/dest URL as http://localhost:8080.
+        // Short-pattern safety: a bare hostname without a dot is never
+        // rewritten on its own. Matched as a substring it would also hit
+        // longer words and plain text that happens to contain it. Such a
+        // host is still rewritten as part of the full URL with its scheme
+        // and port.
         $has_dot = str_contains($old_no_scheme, '.') && str_contains($new_no_scheme, '.');
 
         $new_scheme = str_starts_with($new_url, 'https://') ? 'https' : 'http';
@@ -1971,7 +2170,7 @@ final class Database {
      * class markers. Non-blocking; legitimate WordPress data contains these.
      *
      * Detects both unescaped (`O:8:"X":...`) and SQL-escaped (`O:8:\"X\":...`)
-     * forms so legacy backups (mysqli_real_escape_string era) are also covered.
+     * forms, so dumps written with mysqli_real_escape_string are covered too.
      */
     private static function log_serialized_object_markers(string $sql): void {
         static $already_logged = false;
@@ -1997,13 +2196,13 @@ final class Database {
      * Single-pass byte-stream walker that:
      *   1. Replaces URL occurrences in plain text regions.
      *   2. For each `s:<N>:"..."` serialized-string token (unescaped form) or
-     *      `s:<N>:\"...\"` (SQL-escaped form used by legacy dumps), validates
+     *      `s:<N>:\"...\"` (SQL-escaped form), validates
      *      the declared byte-length, replaces URLs inside the logical payload,
      *      and recomputes the length prefix ONLY if the payload changed.
      *
-     * Handling both forms is required because older SitesSaver exports used
-     * mysqli_real_escape_string (which escapes `"`), and those backups must
-     * still import correctly when the site URL changes.
+     * Both forms are handled because a dump written with
+     * mysqli_real_escape_string escapes `"` too, and it must still import
+     * correctly when the site URL changes.
      */
     /**
      * @param array<string,string> $pairs Replacement map built by build_replacement_pairs().
@@ -2023,7 +2222,7 @@ final class Database {
         $replace_in = static function (string $s) use ($from, $to): string {
             // strtr with an associative array is the canonical multi-pattern
             // single-pass replacer, the same approach All-in-One WP Migration
-            // uses. It's O(n·m) in worst case but much faster in practice
+            // uses. It's O(n*m) in worst case but much faster in practice
             // than looping str_replace().
             return strtr($s, array_combine($from, $to));
         };
@@ -2080,7 +2279,7 @@ final class Database {
                 // that contained a quote, backslash, or newline.
                 $new_byte_len = strlen($new_content);
                 if ($token['escaped']) {
-                    // Legacy form also escapes the double quotes themselves.
+                    // The escaped form also escapes the double quotes.
                     $out .= 's:' . $new_byte_len . ':\\"' . self::escape_sql_value($new_content) . '\\";';
                 } else {
                     $out .= 's:' . $new_byte_len . ':"' . self::escape_sql_value($new_content) . '";';

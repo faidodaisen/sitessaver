@@ -68,7 +68,7 @@ $sitessaver_trigger_url_sh = '"' . addcslashes($sitessaver_trigger_url, '"$`\\')
 // line into their "command" box produces a doubled schedule that cannot run.
 $sitessaver_wget_command  = sprintf('wget -q -O - %s >/dev/null 2>&1', $sitessaver_trigger_url_sh);
 $sitessaver_curl_command  = sprintf('curl -s %s >/dev/null 2>&1', $sitessaver_trigger_url_sh);
-$sitessaver_wpcli_command = sprintf('cd %s && wp cron event run --due-now >/dev/null 2>&1', '"' . addcslashes(rtrim(ABSPATH, '/\\'), '"$`\\') . '"');
+$sitessaver_wpcli_command = sprintf('cd %s && wp cron event run --due-now >/dev/null 2>&1', '"' . addcslashes(sitessaver_wordpress_root(), '"$`\\') . '"');
 
 // Full crontab lines, for `crontab -e` where the schedule IS part of the line.
 $sitessaver_cron_line  = $sitessaver_cron_expression . ' ' . $sitessaver_wget_command;
