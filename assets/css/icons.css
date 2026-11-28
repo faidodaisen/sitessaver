@@ -7,15 +7,16 @@
  */
 
 @font-face {
-    font-family: 'remixicon';
+    font-family: 'sitessaver-remixicon';
     src: url('../fonts/remixicon.woff2') format('woff2');
     font-display: swap;
     font-weight: normal;
     font-style: normal;
 }
 
-[class^="ri-"], [class*=" ri-"] {
-    font-family: 'remixicon' !important;
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) [class^="ri-"],
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) [class*=" ri-"] {
+    font-family: 'sitessaver-remixicon' !important;
     font-style: normal;
     font-weight: normal;
     font-variant: normal;
@@ -28,63 +29,63 @@
     -moz-osx-font-smoothing: grayscale;
 }
 
-.ri-add-circle-line:before { content: "\ea11"; }
-.ri-alert-fill:before { content: "\ea20"; }
-.ri-alert-line:before { content: "\ea21"; }
-.ri-arrow-left-line:before { content: "\ea60"; }
-.ri-book-open-line:before { content: "\eadb"; }
-.ri-calendar-event-fill:before { content: "\eb24"; }
-.ri-checkbox-circle-fill:before { content: "\eb80"; }
-.ri-checkbox-circle-line:before { content: "\eb81"; }
-.ri-close-line:before { content: "\eb99"; }
-.ri-cloud-line:before { content: "\eb9d"; }
-.ri-database-2-line:before { content: "\ec16"; }
-.ri-delete-bin-line:before { content: "\ec2a"; }
-.ri-download-2-fill:before { content: "\ec53"; }
-.ri-download-2-line:before { content: "\ec54"; }
-.ri-download-cloud-2-line:before { content: "\ec56"; }
-.ri-drive-fill:before { content: "\ec65"; }
-.ri-drive-line:before { content: "\ec66"; }
-.ri-dropbox-fill:before { content: "\ec6b"; }
-.ri-error-warning-fill:before { content: "\eca0"; }
-.ri-error-warning-line:before { content: "\eca1"; }
-.ri-external-link-line:before { content: "\ecaf"; }
-.ri-file-copy-line:before { content: "\ecd5"; }
-.ri-file-list-3-line:before { content: "\ecef"; }
-.ri-file-zip-line:before { content: "\ed1f"; }
-.ri-folder-open-line:before { content: "\ed70"; }
-.ri-folder-shield-2-line:before { content: "\ed7a"; }
-.ri-git-commit-line:before { content: "\edbf"; }
-.ri-google-fill:before { content: "\edd4"; }
-.ri-google-line:before { content: "\edd5"; }
-.ri-hard-drive-2-line:before { content: "\edf9"; }
-.ri-heart-fill:before { content: "\ee0e"; }
-.ri-history-line:before { content: "\ee17"; }
-.ri-image-line:before { content: "\ee4b"; }
-.ri-information-fill:before { content: "\ee58"; }
-.ri-information-line:before { content: "\ee59"; }
-.ri-layout-grid-line:before { content: "\ee90"; }
-.ri-loader-4-line:before { content: "\eec6"; }
-.ri-logout-box-r-line:before { content: "\eeda"; }
-.ri-logout-circle-line:before { content: "\eedc"; }
-.ri-mail-star-line:before { content: "\ef00"; }
-.ri-microsoft-fill:before { content: "\ef57"; }
-.ri-notification-3-line:before { content: "\ef94"; }
-.ri-pencil-line:before { content: "\efe0"; }
-.ri-play-circle-line:before { content: "\f009"; }
-.ri-question-line:before { content: "\f045"; }
-.ri-refresh-line:before { content: "\f064"; }
-.ri-save-line:before { content: "\f0b3"; }
-.ri-send-plane-line:before { content: "\f0da"; }
-.ri-server-line:before { content: "\f0e0"; }
-.ri-settings-4-line:before { content: "\f0e8"; }
-.ri-settings-5-fill:before { content: "\f0e9"; }
-.ri-shield-check-fill:before { content: "\f0ff"; }
-.ri-shield-check-line:before { content: "\f100"; }
-.ri-terminal-box-line:before { content: "\f1f6"; }
-.ri-time-line:before { content: "\f20f"; }
-.ri-upload-2-fill:before { content: "\f249"; }
-.ri-upload-cloud-2-line:before { content: "\f24c"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-add-circle-line:before { content: "\ea11"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-alert-fill:before { content: "\ea20"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-alert-line:before { content: "\ea21"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-arrow-left-line:before { content: "\ea60"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-book-open-line:before { content: "\eadb"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-calendar-event-fill:before { content: "\eb24"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-checkbox-circle-fill:before { content: "\eb80"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-checkbox-circle-line:before { content: "\eb81"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-close-line:before { content: "\eb99"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-cloud-line:before { content: "\eb9d"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-database-2-line:before { content: "\ec16"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-delete-bin-line:before { content: "\ec2a"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-download-2-fill:before { content: "\ec53"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-download-2-line:before { content: "\ec54"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-download-cloud-2-line:before { content: "\ec56"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-drive-fill:before { content: "\ec65"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-drive-line:before { content: "\ec66"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-dropbox-fill:before { content: "\ec6b"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-error-warning-fill:before { content: "\eca0"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-error-warning-line:before { content: "\eca1"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-external-link-line:before { content: "\ecaf"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-file-copy-line:before { content: "\ecd5"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-file-list-3-line:before { content: "\ecef"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-file-zip-line:before { content: "\ed1f"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-folder-open-line:before { content: "\ed70"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-folder-shield-2-line:before { content: "\ed7a"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-git-commit-line:before { content: "\edbf"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-google-fill:before { content: "\edd4"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-google-line:before { content: "\edd5"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-hard-drive-2-line:before { content: "\edf9"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-heart-fill:before { content: "\ee0e"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-history-line:before { content: "\ee17"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-image-line:before { content: "\ee4b"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-information-fill:before { content: "\ee58"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-information-line:before { content: "\ee59"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-layout-grid-line:before { content: "\ee90"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-loader-4-line:before { content: "\eec6"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-logout-box-r-line:before { content: "\eeda"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-logout-circle-line:before { content: "\eedc"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-mail-star-line:before { content: "\ef00"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-microsoft-fill:before { content: "\ef57"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-notification-3-line:before { content: "\ef94"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-pencil-line:before { content: "\efe0"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-play-circle-line:before { content: "\f009"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-question-line:before { content: "\f045"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-refresh-line:before { content: "\f064"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-save-line:before { content: "\f0b3"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-send-plane-line:before { content: "\f0da"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-server-line:before { content: "\f0e0"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-settings-4-line:before { content: "\f0e8"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-settings-5-fill:before { content: "\f0e9"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-shield-check-fill:before { content: "\f0ff"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-shield-check-line:before { content: "\f100"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-terminal-box-line:before { content: "\f1f6"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-time-line:before { content: "\f20f"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-upload-2-fill:before { content: "\f249"; }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-upload-cloud-2-line:before { content: "\f24c"; }
 
-@keyframes ri-spin { to { transform: rotate(360deg); } }
-.ri-spin { animation: ri-spin 1s linear infinite; }
+@keyframes sitessaver-ri-spin { to { transform: rotate(360deg); } }
+:where(.sitessaver-wrap, .sitessaver-modal-backdrop, .sitessaver-dialog-backdrop, .sitessaver-toast-stack) .ri-spin { animation: sitessaver-ri-spin 1s linear infinite; }

@@ -97,7 +97,7 @@ Used to store backups in your own Google Drive and to restore from it. It is onl
 Google requires a registered app with a client secret for Drive access. A secret cannot be kept private inside a plugin anyone can download, so the sign-in exchange runs through a small relay run by the plugin author at `api.sitessaver.com`. Your backups and your site content never go through it.
 
 * When you click Connect Google Drive: your browser is sent to the relay with the address of your SitesSaver Settings page (so you can be sent back) and a single-use random value used to verify the response.
-* When an access token expires (during Drive uploads, downloads and listings): your server sends your Google refresh token to the relay and gets back a short-lived access token.
+* Once right after you connect (to get the first access token, which is then used to create the backup folder in your Drive), and whenever an access token expires (during Drive uploads, downloads and listings): your server sends your Google refresh token to the relay and gets back a short-lived access token.
 * When you click Disconnect, or delete the plugin while Drive is connected: your server sends your refresh token to the relay so the access can be revoked at Google.
 * SitesSaver Terms of Use: https://sitessaver.com/terms.html
 * SitesSaver Privacy Policy: https://sitessaver.com/privacy.html
@@ -108,7 +108,7 @@ To run long backups and restores in the background, and to check once a day whet
 
 **PayPal donation link**
 
-The Help page has an optional Donate link to PayPal. Nothing is sent to PayPal and nothing is loaded from it unless you click the link, which opens PayPal in a new tab. PayPal terms: https://www.paypal.com/legalhub/home and privacy: https://www.paypal.com/myaccount/privacy/privacyhub
+The Help page has an optional Donate link to PayPal (https://www.paypal.com/ncp/payment/4WBDKC57TT5DL). Nothing is sent to PayPal and nothing is loaded from it unless you click the link, which opens PayPal in a new tab. PayPal's terms and privacy policy are linked at the bottom of that PayPal page.
 
 == Third-party resources ==
 
@@ -117,9 +117,11 @@ The Help page has an optional Donate link to PayPal. Nothing is sent to PayPal a
 == Changelog ==
 
 = 1.6.5 =
-* Changed: an uploaded backup is stored piece by piece and joined once every piece is in. Large uploads finish over several short requests.
+* Changed: an uploaded backup is stored piece by piece and joined once every piece is in. Large uploads finish over several short requests, and the piece size follows the server's upload limit.
+* Changed: a restore checks each database statement in full and refuses any that reads other tables, writes files or changes how quoted values are read.
+* Changed: a restore no longer adds MIME type rules to uploads/.htaccess, and a block added by an earlier version is removed.
 * Fixed: the backup folder check no longer mistakes a folder next to wp-content for one inside it.
-* Changed: the Remix Icon credit links to remixicon.com.
+* Changed: the Remix Icon credit links to remixicon.com, and the icon styles only apply on SitesSaver screens.
 
 = 1.6.4 =
 * Changed: a restore only runs the database statements a SitesSaver backup contains, checks each file against its stored checksum and only writes inside the expected folders.

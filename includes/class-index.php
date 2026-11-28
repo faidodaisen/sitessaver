@@ -491,8 +491,7 @@ final class Index {
      * Summarise a backup's place in its chain, for the Backups list.
      *
      * Returns 'standalone' for anything the chain records know nothing
-     * about: every manual export, and every backup made before 1.4.0. Those
-     * are complete on their own and the UI should not decorate them.
+     * about, such as every manual export. Those are complete on their own and the UI should not decorate them.
      *
      * @return array{type: string, restore_count: int, followers: int, chain_id: string}
      */

@@ -787,7 +787,7 @@
     to { transform: rotate(360deg); }
 }
 
-/* ── Progress Modal ───────────────────────────────────────── */
+/* Progress Modal */
 #sitessaver-progress-modal .sitessaver-modal {
     max-width: 480px;
     text-align: left;
@@ -1065,7 +1065,7 @@
    browsers inside iframes.
    ========================================================================== */
 
-/* ── Toasts ───────────────────────────────────────────────── */
+/* Toasts */
 
 .sitessaver-toast-stack {
     position: fixed;
@@ -1218,7 +1218,7 @@
     to   { transform: scaleX(0); }
 }
 
-/* ── Dialog (confirm / prompt / alert) ────────────────────── */
+/* Dialog (confirm / prompt / alert) */
 
 .sitessaver-dialog-backdrop {
     position: fixed;
@@ -1360,7 +1360,7 @@ body.sitessaver-modal-open {
    Schedule page: frequency picker, notices, copy rows
    ========================================================================== */
 
-/* ── Inline notices ───────────────────────────────────────── */
+/* Inline notices */
 
 .sitessaver-notice {
     display: flex;
@@ -1449,7 +1449,7 @@ body.sitessaver-modal-open {
     user-select: all;
 }
 
-/* ── Frequency picker ─────────────────────────────────────── */
+/* Frequency picker */
 
 .sitessaver-frequency-group {
     display: grid;
@@ -1516,7 +1516,7 @@ body.sitessaver-modal-open {
     margin-top: 2px;
 }
 
-/* ── Copy rows + field groups ─────────────────────────────── */
+/* Copy rows + field groups */
 
 .sitessaver-field-group {
     margin-bottom: 22px;
@@ -1551,7 +1551,7 @@ body.sitessaver-modal-open {
     white-space: nowrap;
 }
 
-/* ── Disclosure ───────────────────────────────────────────── */
+/* Disclosure */
 
 .sitessaver-details {
     border: 1px solid var(--sitessaver-border-light);
@@ -1599,7 +1599,7 @@ body.sitessaver-modal-open {
     margin-top: 0;
 }
 
-/* ── Setup tabs (hosting panel vs crontab) ────────────────── */
+/* Setup tabs (hosting panel vs crontab) */
 
 .sitessaver-setup-tabs {
     display: flex;
@@ -1651,7 +1651,7 @@ body.sitessaver-modal-open {
     display: block;
 }
 
-/* ── Per-field cron schedule boxes ────────────────────────── */
+/* Per-field cron schedule boxes */
 
 .sitessaver-cron-fields {
     display: flex;

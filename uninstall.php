@@ -27,6 +27,17 @@ if (is_file($sitessaver_ht) && is_writable($sitessaver_ht)
     insert_with_markers($sitessaver_ht, 'SitesSaver', []);
 }
 
+// The SitesSaver-MIME block in uploads/.htaccess, only when it is there.
+$sitessaver_remove_mime = static function () {
+    $uploads = wp_upload_dir(null, false);
+    $file    = empty($uploads['basedir']) ? '' : $uploads['basedir'] . '/.htaccess';
+    if ($file !== '' && is_file($file) && is_writable($file)
+        && strpos((string) file_get_contents($file), '# BEGIN SitesSaver-MIME') !== false) {
+        require_once ABSPATH . 'wp-admin/includes/misc.php';
+        insert_with_markers($file, 'SitesSaver-MIME', []);
+    }
+};
+
 /**
  * Google Drive token (best-effort revoke through the proxy), cron events,
  * options and transients of the current site.
@@ -35,8 +46,10 @@ if (is_file($sitessaver_ht) && is_writable($sitessaver_ht)
  * key passed as a cron argument; wp_clear_scheduled_hook() only removes
  * events whose args match, so each one is cleared by name.
  */
-$sitessaver_clean_site = static function () {
+$sitessaver_clean_site = static function () use ($sitessaver_remove_mime) {
     global $wpdb;
+
+    $sitessaver_remove_mime();
 
     $token = get_option('sitessaver_gdrive_token');
     if (is_array($token) && !empty($token['refresh_token'])) {
