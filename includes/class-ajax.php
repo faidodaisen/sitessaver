@@ -1197,19 +1197,20 @@ final class Ajax {
             wp_send_json_error(['message' => __('Permission denied.', 'sitessaver')], 403);
         }
 
-        // The id must already be exactly valid: nothing is stripped to make it fit.
-        $upload_id = isset($_POST['upload_id']) && is_string($_POST['upload_id']) ? sanitize_key(wp_unslash($_POST['upload_id'])) : '';
-        if (!Chunk_Store::valid_id($upload_id) || $upload_id !== wp_unslash($_POST['upload_id'])) {
+        // The raw id must already be exactly valid: nothing is stripped to make it fit.
+        $upload_id = (string) filter_input(INPUT_POST, 'upload_id', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^[a-z0-9]{8,32}\z/']]);
+        if (!Chunk_Store::valid_id($upload_id)) {
             wp_send_json_error(Errors::payload('upload_page_outdated', 'Invalid upload ID.'), 400);
         }
 
         // Whole numbers written with digits only.
-        $chunk_index  = isset($_POST['chunk_index']) && is_string($_POST['chunk_index']) ? sanitize_text_field(wp_unslash($_POST['chunk_index'])) : '';
-        $total_chunks = isset($_POST['total_chunks']) && is_string($_POST['total_chunks']) ? sanitize_text_field(wp_unslash($_POST['total_chunks'])) : '';
-        $total_size   = isset($_POST['total_size']) && is_string($_POST['total_size']) ? sanitize_text_field(wp_unslash($_POST['total_size'])) : '';
+        $digits       = ['options' => ['regexp' => '/^[0-9]{1,15}\z/']];
+        $chunk_index  = (string) filter_input(INPUT_POST, 'chunk_index', FILTER_VALIDATE_REGEXP, $digits);
+        $total_chunks = (string) filter_input(INPUT_POST, 'total_chunks', FILTER_VALIDATE_REGEXP, $digits);
+        $total_size   = (string) filter_input(INPUT_POST, 'total_size', FILTER_VALIDATE_REGEXP, $digits);
         $filename     = sanitize_file_name(wp_unslash($_POST['filename'] ?? ''));
         foreach (['chunk_index' => $chunk_index, 'total_chunks' => $total_chunks, 'total_size' => $total_size] as $field => $digits) {
-            if (!ctype_digit($digits) || strlen($digits) > 15 || $digits !== wp_unslash($_POST[$field])) {
+            if (!ctype_digit($digits) || strlen($digits) > 15) {
                 wp_send_json_error(Errors::payload('upload_page_outdated', 'Invalid ' . $field . '.'), 400);
             }
         }
@@ -1324,9 +1325,9 @@ final class Ajax {
             wp_send_json_error(['message' => __('Permission denied.', 'sitessaver')], 403);
         }
 
-        // The id must already be exactly valid: nothing is stripped to make it fit.
-        $upload_id = isset($_POST['upload_id']) && is_string($_POST['upload_id']) ? sanitize_key(wp_unslash($_POST['upload_id'])) : '';
-        if (!Chunk_Store::valid_id($upload_id) || $upload_id !== wp_unslash($_POST['upload_id'])) {
+        // The raw id must already be exactly valid: nothing is stripped to make it fit.
+        $upload_id = (string) filter_input(INPUT_POST, 'upload_id', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^[a-z0-9]{8,32}\z/']]);
+        if (!Chunk_Store::valid_id($upload_id)) {
             wp_send_json_error(Errors::payload('upload_page_outdated', 'Invalid upload ID.'), 400);
         }
         $store = Chunk_Store::open($upload_id, false);
@@ -1408,9 +1409,9 @@ final class Ajax {
             wp_send_json_error(['message' => __('Permission denied.', 'sitessaver')], 403);
         }
 
-        // The id must already be exactly valid: nothing is stripped to make it fit.
-        $upload_id = isset($_POST['upload_id']) && is_string($_POST['upload_id']) ? sanitize_key(wp_unslash($_POST['upload_id'])) : '';
-        if (!Chunk_Store::valid_id($upload_id) || $upload_id !== wp_unslash($_POST['upload_id'])) {
+        // The raw id must already be exactly valid: nothing is stripped to make it fit.
+        $upload_id = (string) filter_input(INPUT_POST, 'upload_id', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^[a-z0-9]{8,32}\z/']]);
+        if (!Chunk_Store::valid_id($upload_id)) {
             wp_send_json_error(Errors::payload('upload_page_outdated', 'Invalid upload ID.'), 400);
         }
 
@@ -1435,9 +1436,9 @@ final class Ajax {
             wp_send_json_error(['message' => __('Permission denied.', 'sitessaver')], 403);
         }
 
-        // The id must already be exactly valid: nothing is stripped to make it fit.
-        $upload_id = isset($_POST['upload_id']) && is_string($_POST['upload_id']) ? sanitize_key(wp_unslash($_POST['upload_id'])) : '';
-        if (!Chunk_Store::valid_id($upload_id) || $upload_id !== wp_unslash($_POST['upload_id'])) {
+        // The raw id must already be exactly valid: nothing is stripped to make it fit.
+        $upload_id = (string) filter_input(INPUT_POST, 'upload_id', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^[a-z0-9]{8,32}\z/']]);
+        if (!Chunk_Store::valid_id($upload_id)) {
             wp_send_json_error(['message' => __('Invalid upload ID.', 'sitessaver')], 400);
         }
 
