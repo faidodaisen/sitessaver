@@ -372,8 +372,8 @@
         };
     }
 
-    // Turn a server error payload (new shape: code/title/message/hint/ref,
-    // or the older bare {message}) into the full error object.
+    // Turn a server error payload (code/title/message/hint/ref, or a bare
+    // {message}) into the full error object.
     function normalizeError(data, fallbackCode) {
         if (data && data.title && data.message) {
             return $.extend(errorFor(data.code || fallbackCode || 'generic'), data);
@@ -462,7 +462,7 @@
             if (!ref) return;
             $r.find('.sitessaver-error-meta').html(
                 'Reference <strong>SS-' + escapeHtml(ref) + '</strong>' +
-                (SS.logUrl ? ' · <a href="' + escapeHtml(SS.logUrl) + '">View log</a>' : '')
+                (SS.logUrl ? ' | <a href="' + escapeHtml(SS.logUrl) + '">View log</a>' : '')
             );
         }
 
@@ -547,8 +547,7 @@
             // the auth salts are unchanged).
 
             // Direct navigation, no AJAX. If for any reason the server-built
-            // URL isn't available (e.g. a modal rendered by an older build),
-            // fall back to wp-login.php.
+            // URL isn't available, fall back to wp-login.php.
             var target = sitessaverFinalizeUrl;
             if (!target) {
                 // Root-relative on purpose: an absolute URL built from the
@@ -961,12 +960,10 @@
     // A Drive upload runs inside ONE long export-step request, so the browser
     // gets nothing back until it finishes. GDrive::upload() records byte
     // progress in a transient as each chunk is accepted; polling that is what
-    // makes the bar advance during the upload instead of sitting at 100%,
-    // which is what it did when the upload was folded into a step already
-    // declared complete.
+    // makes the bar advance during the upload instead of sitting at 100%.
     //
     // Shared by the fresh-export and resume-export flows so they cannot drift.
-    // Progress of a remote upload job. Google Drive keeps its 1.5.x endpoint;
+    // Progress of a remote upload job. Google Drive has its own endpoint;
     // addon destinations (step.poll = their id) use the generic one.
     function remoteUploadStatus(poll, jobId, onOk, onFail) {
         if (!poll || poll === 'gdrive') {
@@ -1037,7 +1034,7 @@
         // short. When the server reports that its workers keep dying, this
         // tab runs the export's slices itself: one short request at a time,
         // each continuing from where the last one saved its place. The status
-        // poll below keeps rendering progress and spots the end, as before.
+        // poll below keeps rendering progress and spots the end.
         function drive(retries) {
             if (ended || isCancelled()) return;
             ajax('sitessaver_export_step', { uid: uid, auto: 1 }, function (r) {
@@ -1155,7 +1152,7 @@
         return poll;
     }
 
-    // Result text for a finished export. Shared by the watcher, the legacy
+    // Result text for a finished export. Shared by the watcher, the
     // step-runner and the resume flow so all three report identically.
     function buildExportMessage(result) {
         if (!result) return SS.strings.done;
@@ -1170,7 +1167,7 @@
             msg += '<a href="' + dlUrl + '" class="sitessaver-download-link" target="_blank"><i class="ri-download-2-line"></i> Download backup</a>';
         }
 
-        // 1.5.x response shape (no `remotes` list): Google Drive only.
+        // Reply without a `remotes` list: Google Drive only.
         if (!result.remotes && (dest === 'gdrive' || dest === 'both') && result.gdrive) {
             if (msg) msg += '<br><br>';
             if (result.gdrive.success) {
@@ -1225,10 +1222,15 @@
         });
 
         $dropZone.on('click', function(e) {
-            if ($(e.target).closest('button').length) return;
+            if ($(e.target).closest('button, input').length) return;
             $('#sitessaver-import-file').click();
         });
     }
+
+    $('#sitessaver-select-file').on('click', function (e) {
+        e.preventDefault();
+        $('#sitessaver-import-file').click();
+    });
 
     $('#sitessaver-import-file').on('change', function () {
         if (this.files.length > 0) {
@@ -1281,7 +1283,13 @@
 
     function startImportUpload(file) {
         var $form        = $('.sitessaver-wrap');
+        // Each piece must fit the server's upload limit with room for the
+        // rest of the request: at most 2 MB, at least 256 KB.
+        var uploadLimit  = parseInt(SS.maxUploadSize, 10) || 0;
         var chunkSize    = 2 * 1024 * 1024;
+        if (uploadLimit > 0) {
+            chunkSize = Math.min(chunkSize, Math.max(256 * 1024, uploadLimit - 64 * 1024));
+        }
         var totalChunks  = Math.ceil(file.size / chunkSize);
         var uploadId     = generateUploadId();
         var currentChunk = 0;
@@ -1361,6 +1369,11 @@
                     }
                     if (xhr.status === 403) {
                         failUpload(errorFor('upload_page_outdated', 'HTTP 403 on chunk ' + currentChunk + ' (nonce or session expired)'));
+                        return;
+                    }
+                    // The server refuses a request this big: a retry cannot help.
+                    if (xhr.status === 413) {
+                        failUpload(errorFromXhr(xhr, status, 'chunk ' + (currentChunk + 1) + '/' + totalChunks));
                         return;
                     }
                     retryChunk(errorFromXhr(xhr, status, 'chunk ' + (currentChunk + 1) + '/' + totalChunks));
@@ -2138,8 +2151,8 @@
 
         $('#sitessaver-stat-count').text(count);
         $('#sitessaver-stat-size').text(fmtBytes(total));
-        $countSub.removeClass('is-error').text(local.length + ' on server · ' + driveCount + ' on Google Drive');
-        $sizeSub.text(fmtBytes(localBytes) + ' on server · ' + fmtBytes(driveBytes) + ' on Drive');
+        $countSub.removeClass('is-error').text(local.length + ' on server, ' + driveCount + ' on Google Drive');
+        $sizeSub.text(fmtBytes(localBytes) + ' on server, ' + fmtBytes(driveBytes) + ' on Drive');
 
         var $empty = $('#sitessaver-local-empty p[data-drive-text]');
         if ($empty.length && driveCount > 0) $empty.text($empty.attr('data-drive-text'));
