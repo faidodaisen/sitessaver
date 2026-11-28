@@ -107,16 +107,21 @@ function sitessaver_storage_url_path(): ?string {
 /**
  * Is $path the folder $root itself or somewhere inside it?
  *
- * Folders are compared by whole names, so /site/wp-content-backups is not
- * inside /site/wp-content. Backslashes count as slashes, and on Windows the
- * comparison ignores case like the file system does.
+ * Pass realpath() output for both. Folders are compared by whole names, so
+ * /site/wp-content-backups is not inside /site/wp-content. Backslashes count
+ * as slashes, and on Windows the comparison ignores case like the file
+ * system does. A '..' segment, a NUL byte, an empty root or a root that is
+ * the top of the file system is always refused.
  *
  * @param bool $allow_same Whether $path equal to $root counts as inside.
  */
 function sitessaver_path_within(string $path, string $root, bool $allow_same = true): bool {
+    if ($path === '' || $root === '' || str_contains($path . $root, "\0")) {
+        return false;
+    }
     $p = rtrim(str_replace('\\', '/', $path), '/') . '/';
     $r = rtrim(str_replace('\\', '/', $root), '/') . '/';
-    if ($r === '/' && $root === '') {
+    if ($r === '/' || preg_match('#^[A-Za-z]:/$#', $r) || preg_match('#(^|/)\.\.(/|$)#', $p . $r)) {
         return false;
     }
     if (DIRECTORY_SEPARATOR === '\\') {
@@ -157,10 +162,10 @@ function sitessaver_own_plugin_folder(): string {
 
 /**
  * Run one long plugin job (an export slice, an upload, a restore slice) with
- * a higher, still finite, time limit and the admin memory limit, then put
- * the previous limits back. Nothing else in the request is affected, which
- * matters for WP-Cron: callbacks that run after ours keep the site's own
- * limits.
+ * a higher, still finite, time limit, then put the previous time limit back,
+ * which matters for WP-Cron: callbacks that run after ours keep the site's
+ * own time limit. Memory is raised with wp_raise_memory_limit('admin'), the
+ * same as WordPress does for its own admin work.
  *
  * @param callable $job          The work.
  * @param int      $seconds      Time limit while the job runs.
@@ -172,7 +177,6 @@ function sitessaver_run_long_job(callable $job, int $seconds = 900, bool $keep_r
 
     $can_time  = function_exists('set_time_limit') && function_exists('ini_get');
     $old_time  = $can_time ? (int) ini_get('max_execution_time') : 0;
-    $old_mem   = function_exists('ini_get') ? (string) ini_get('memory_limit') : '';
     $old_abort = null;
     if ($keep_running && function_exists('ignore_user_abort')) {
         $old_abort = (int) ignore_user_abort(true);
@@ -196,11 +200,6 @@ function sitessaver_run_long_job(callable $job, int $seconds = 900, bool $keep_r
         if ($raised) {
             set_time_limit($old_time); // phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged -- Puts back the limit from before the job.
         }
-        if ($old_mem !== '' && function_exists('ini_set') && (string) ini_get('memory_limit') !== $old_mem) {
-            // Lowering can fail when the job used more than the old limit;
-            // then the raised value simply stays for the rest of the request.
-            @ini_set('memory_limit', $old_mem); // phpcs:ignore WordPress.PHP.IniSet.memory_limit_Disallowed, Squiz.PHP.DiscouragedFunctions.Discouraged -- Puts back the value from before the job.
-        }
         if ($old_abort !== null) {
             ignore_user_abort((bool) $old_abort);
         }
@@ -209,7 +208,7 @@ function sitessaver_run_long_job(callable $job, int $seconds = 900, bool $keep_r
 
 /**
  * The time limit to plan slices against. Inside sitessaver_run_long_job()
- * the raised limit counts as no limit, as before; the gateway still cuts
+ * the raised limit counts as no limit; the gateway still cuts
  * requests, which is what the slice sizes are for.
  */
 function sitessaver_time_limit(): int {
@@ -400,7 +399,7 @@ function sitessaver_resolve_chain_member(string $member, string $chain_id = ''):
                 continue;
             }
             try {
-                $raw = \SitesSaver\Archive::read_entry($zip, 'manifest.json');
+                $raw = \SitesSaver\Archive::read_entry($zip, 'manifest.json', \SitesSaver\Archive::MANIFEST_MAX);
             } finally {
                 $zip->close();
             }
@@ -428,7 +427,7 @@ function sitessaver_loopback_sslverify(): bool {
  * nobody has the page open. '' = notifications are switched off.
  *
  * Option sitessaver_export_notify: ['enabled' => '1'|'0', 'email' => string]
- * (an empty email means the site admin email, the behaviour before 1.5.4).
+ * (an empty email means the site admin email).
  */
 function sitessaver_export_notify_email(): string {
     $opt = get_option('sitessaver_export_notify', []);
@@ -523,7 +522,7 @@ function sitessaver_storage_exposure(): string {
 }
 
 /**
- * Backups named before 1.5.1 end in 6 random characters; those are the only
+ * Backups with a short name end in 6 random characters; those are the only
  * ones a stranger could realistically guess on a folder that is reachable.
  *
  * @param array<int, array<string, mixed>> $backups From sitessaver_get_backups().
@@ -734,4 +733,16 @@ function sitessaver_resolve_backup_path(string $file): ?string {
     return $real_path;
 }
 
-
+/**
+ * Remove the SitesSaver-MIME marker block from this site's uploads/.htaccess
+ * when it is there. Nothing else in the file is touched.
+ */
+function sitessaver_remove_uploads_mime_block(): void {
+    $uploads = wp_upload_dir(null, false);
+    $file    = empty($uploads['basedir']) ? '' : $uploads['basedir'] . '/.htaccess';
+    if ($file === '' || !is_file($file) || !wp_is_writable($file) || !str_contains((string) file_get_contents($file), '# BEGIN SitesSaver-MIME')) {
+        return;
+    }
+    require_once ABSPATH . 'wp-admin/includes/misc.php';
+    insert_with_markers($file, 'SitesSaver-MIME', []);
+}

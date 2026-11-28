@@ -23,7 +23,13 @@ defined('ABSPATH') || exit;
 final class Chunk_Store {
 
     /** Upload ids the browser may use (admin.js makes 16 to 24 of these). */
-    private const ID_PATTERN = '/^[a-z0-9]{8,32}$/';
+    private const ID_PATTERN = '/^[a-z0-9]{8,32}\z/';
+
+    /** Uploads that may be in progress at the same time. */
+    public const MAX_ACTIVE = 20;
+
+    /** Free space kept on top of the upload's size. */
+    private const SPACE_MARGIN = 32 * 1024 * 1024;
 
     /** Pieces an upload may have (2 MB each in admin.js). */
     public const MAX_CHUNKS = 100000;
@@ -40,9 +46,44 @@ final class Chunk_Store {
         $this->dir = $dir;
     }
 
-    /** Is this a well-formed upload id? */
-    public static function valid_id(string $id): bool {
-        return (bool) preg_match(self::ID_PATTERN, $id);
+    /**
+     * Is this a well-formed upload id? Only a string of 8 to 32 lowercase
+     * letters and digits, nothing else (no spaces, line breaks or NUL).
+     *
+     * @param mixed $id
+     */
+    public static function valid_id($id): bool {
+        return is_string($id) && preg_match(self::ID_PATTERN, $id) === 1;
+    }
+
+    /**
+     * How many uploads are still unfinished. A finished upload keeps its
+     * folder for a while (so a retried last piece gets the same answer)
+     * and does not count.
+     */
+    public static function active_count(): int {
+        $dirs = glob(self::root() . '/*', GLOB_ONLYDIR);
+        $n    = 0;
+        foreach (is_array($dirs) ? $dirs : [] as $dir) {
+            $state_file = $dir . '/state.json';
+            $state      = is_file($state_file) ? json_decode((string) file_get_contents($state_file), true) : null;
+            if (!is_array($state) || empty($state['assembled_file'])) {
+                $n++;
+            }
+        }
+        return $n;
+    }
+
+    /**
+     * Is there room for an upload of $size bytes? True when the free space
+     * cannot be read.
+     */
+    public function has_room(int $size): bool {
+        if (!function_exists('disk_free_space')) {
+            return true;
+        }
+        $free = @disk_free_space($this->dir);
+        return $free === false || $free >= $size + self::SPACE_MARGIN;
     }
 
     /** Folder that holds one folder per upload in progress. */
@@ -67,7 +108,7 @@ final class Chunk_Store {
         }
         $dir = $root . '/' . $id;
         if (!is_dir($dir)) {
-            if (!$create || !wp_mkdir_p($dir)) {
+            if (!$create || self::active_count() >= self::MAX_ACTIVE || !wp_mkdir_p($dir)) {
                 return null;
             }
         }
@@ -103,7 +144,8 @@ final class Chunk_Store {
     /**
      * Take the upload's lock, waiting up to $wait seconds. A folder is the
      * lock because mkdir() is atomic; one left behind by a request that
-     * died is taken over once it is LOCK_STALE seconds old.
+     * died is taken over once it is LOCK_STALE seconds old (its time is
+     * the moment it was made, and joining stops well before that).
      */
     public function lock(int $wait = 20): bool {
         $lock = $this->dir . '/lock';
@@ -122,13 +164,6 @@ final class Chunk_Store {
             usleep(100000);
         } while (microtime(true) < $end);
         return false;
-    }
-
-    /** Keep the lock fresh during long work. */
-    private function touch_lock(): void {
-        if ($this->locked) {
-            @touch($this->dir . '/lock');
-        }
     }
 
     /** Release the lock. */
@@ -162,11 +197,15 @@ final class Chunk_Store {
      * @param array<string, mixed> $state
      */
     private function save_state(array $state): void {
-        $state['updated'] = time();
-        $tmp              = $this->dir . '/state.json.tmp';
-        if (file_put_contents($tmp, (string) wp_json_encode($state), LOCK_EX) !== false) {
-            if (!@rename($tmp, $this->dir . '/state.json')) {
-                @unlink($tmp);
+        $state['updated']  = time();
+        $local_state_tmp   = $this->dir . '/state.json.tmp';
+        $local_state_file  = $this->dir . '/state.json';
+        if (wp_is_stream($local_state_tmp) || !sitessaver_path_within((string) realpath(dirname($local_state_tmp)), $this->dir)) {
+            return;
+        }
+        if (file_put_contents($local_state_tmp, (string) wp_json_encode($state), LOCK_EX) !== false) {
+            if (!@rename($local_state_tmp, $local_state_file)) {
+                @unlink($local_state_tmp);
             }
         }
     }
@@ -287,6 +326,10 @@ final class Chunk_Store {
             return false;
         }
         clearstatcache(true, $temp);
+        if (wp_is_stream($final) || !sitessaver_path_within((string) realpath(dirname($final)), $this->dir)) {
+            @unlink($temp);
+            return false;
+        }
         if ((int) @filesize($temp) !== $size || !@rename($temp, $final)) {
             @unlink($temp);
             return false;
@@ -324,12 +367,18 @@ final class Chunk_Store {
 
         $next   = (int) ($state['next'] ?? 0);
         $offset = (int) ($state['offset'] ?? 0);
-        $part   = $this->dir . '/upload.part';
+        // Built only from this upload's resolved folder: a local file.
+        $local_part_file = $this->dir . '/upload.part';
 
         // The first piece must start like a ZIP: PK\x03\x04 = local file
         // header, PK\x05\x06 = empty archive.
         if ($next === 0) {
-            $head = (string) @file_get_contents($this->chunk_path(0), false, null, 0, 4);
+            $local_first_piece = $this->chunk_path(0);
+            if (wp_is_stream($local_first_piece) || !sitessaver_path_within((string) realpath(dirname($local_first_piece)), $this->dir)) {
+                $error = 'not a local file';
+                return 'failed';
+            }
+            $head = (string) @file_get_contents($local_first_piece, false, null, 0, 4);
             if ($head !== "PK\x03\x04" && $head !== "PK\x05\x06") {
                 $error = 'not_zip';
                 return 'failed';
@@ -340,7 +389,11 @@ final class Chunk_Store {
             // 'c' creates the file without emptying it: pieces already
             // joined stay, and writing starts at the recorded offset, over
             // whatever a cut-off call left after it.
-            $out = @fopen($part, 'cb');
+            if (wp_is_stream($local_part_file) || !sitessaver_path_within((string) realpath(dirname($local_part_file)), $this->dir)) {
+                $error = 'not a local file';
+                return 'failed';
+            }
+            $out = @fopen($local_part_file, 'cb');
             if ($out === false || fseek($out, $offset) !== 0) {
                 if ($out) {
                     fclose($out);
@@ -350,9 +403,13 @@ final class Chunk_Store {
             }
             try {
                 while ($next < $total) {
-                    $piece = $this->chunk_path($next);
-                    $want  = (int) @filesize($piece);
-                    $in    = @fopen($piece, 'rb');
+                    $local_piece_file = $this->chunk_path($next);
+                    if (wp_is_stream($local_piece_file) || !sitessaver_path_within((string) realpath(dirname($local_piece_file)), $this->dir)) {
+                        $error = 'not a local file';
+                        return 'failed';
+                    }
+                    $want = (int) @filesize($local_piece_file);
+                    $in   = @fopen($local_piece_file, 'rb');
                     try {
                         $wrote = $in ? stream_copy_to_stream($in, $out) : false;
                     } finally {
@@ -370,8 +427,7 @@ final class Chunk_Store {
                     $state['next']   = $next;
                     $state['offset'] = $offset;
                     $this->save_state($state);
-                    @unlink($piece);
-                    $this->touch_lock();
+                    @unlink($local_piece_file);
                     if ($next < $total && time() >= $deadline) {
                         return 'pending';
                     }
@@ -381,21 +437,25 @@ final class Chunk_Store {
             }
         }
 
-        clearstatcache(true, $part);
-        $actual   = is_file($part) ? (int) filesize($part) : -1;
+        clearstatcache(true, $local_part_file);
+        $actual   = is_file($local_part_file) ? (int) filesize($local_part_file) : -1;
         $expected = (int) ($state['size'] ?? 0);
         if ($actual !== $offset || ($expected > 0 && $actual !== $expected)) {
             $error = sprintf('size: joined %d bytes, expected %d', $actual, $expected > 0 ? $expected : $offset);
             return 'failed';
         }
 
-        $dest = sitessaver_storage_dir() . '/' . sitessaver_unique_stored_name((string) ($state['filename'] ?? 'backup.zip'));
-        if (!@rename($part, $dest)) {
+        $local_backup_file = sitessaver_storage_dir() . '/' . sitessaver_unique_stored_name((string) ($state['filename'] ?? 'backup.zip'));
+        if (wp_is_stream($local_backup_file) || !sitessaver_path_within((string) realpath(dirname($local_backup_file)), (string) realpath(sitessaver_storage_root()))) {
+            $error = 'the backup folder is not a local folder';
+            return 'failed';
+        }
+        if (!@rename($local_part_file, $local_backup_file)) {
             $error = 'could not move the upload into the backup folder';
             return 'failed';
         }
 
-        $state['assembled_file'] = basename($dest);
+        $state['assembled_file'] = basename($local_backup_file);
         $state['bytes']          = $actual;
         $this->save_state($state);
         return 'done';

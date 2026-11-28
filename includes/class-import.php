@@ -43,7 +43,7 @@ final class Import {
      * authorized it) but transient writes are visible to a concurrent
      * request immediately, so a separate polling request can read this
      * while the restore is still running (same trick Export::tick() uses).
-     * The transient serves the legacy in-request restore path; a background
+     * The transient serves the in-request restore path; a background
      * restore job also gets the phase written to its job FILE, which (unlike
      * the options table) survives the database being swapped out mid-restore.
      */
@@ -135,7 +135,7 @@ final class Import {
         }
 
         try {
-            $raw = Archive::read_entry($zip, 'manifest.json');
+            $raw = Archive::read_entry($zip, 'manifest.json', Archive::MANIFEST_MAX);
         } finally {
             $zip->close();
         }
@@ -234,12 +234,12 @@ final class Import {
             if ((int) $plan['manifest'] >= 0 && !is_file($temp . '/manifest.json')) {
                 $zip = Archive::open($storage . '/' . (string) $set[(int) $plan['manifest']]);
                 try {
-                    $raw = Archive::read_entry($zip, 'manifest.json');
+                    $raw = Archive::read_entry($zip, 'manifest.json', Archive::MANIFEST_MAX);
                 } finally {
                     $zip->close();
                 }
                 if (!is_string($raw) || file_put_contents($temp . '/manifest.json', $raw) === false) {
-                    throw new \RuntimeException('Failed to extract backup archive: cannot read manifest.json');
+                    throw new \RuntimeException('Failed to extract backup archive: cannot read manifest.json (missing, damaged or larger than 1 MB)');
                 }
             }
             if ((int) $plan['db'] >= 0 && empty($c['dbx'])) {
@@ -354,10 +354,6 @@ final class Import {
                 }
             }
             self::flush_builder_caches();
-            self::ensure_uploads_mime_htaccess();
-            if (function_exists('opcache_reset')) {
-                @opcache_reset();
-            }
             // Last point where a failure still rolls the files back.
             do_action('sitessaver_restore_files_written', (string) ($c['label'] ?? ''));
             $c['stage'] = 'finalize';
@@ -448,7 +444,10 @@ final class Import {
                         }
                     });
                     if (!$single) {
-                        $raw      = Archive::read_entry($zip, 'manifest.json');
+                        $raw = Archive::read_entry($zip, 'manifest.json', Archive::MANIFEST_MAX);
+                        if (!is_string($raw) && $zip->statName('manifest.json') !== false) {
+                            throw new \RuntimeException('Failed to extract backup archive: cannot read manifest.json (damaged or larger than 1 MB)');
+                        }
                         $manifest = is_string($raw) ? json_decode($raw, true) : null;
                         if (is_array($manifest)) {
                             self::drop_deleted($map, $manifest['deleted'] ?? []);
@@ -778,6 +777,10 @@ final class Import {
                     return false;
                 }
             }
+            // PHP must load the restored file, not a cached copy of the old one.
+            if (function_exists('opcache_invalidate') && str_ends_with(strtolower($t['dest']), '.php')) {
+                @opcache_invalidate($t['dest'], true);
+            }
         } catch (\RuntimeException $e) {
             // A damaged archive fails the restore (and rolls it back). A
             // single file the server would not let us write is skipped, as
@@ -974,8 +977,8 @@ final class Import {
      * @return array{0: array<string, array{dest: string, skip: list<string>, rewrite: bool}>, 1: array<string, string>}
      */
     private static function content_targets(string $old_url, string $new_url, bool $backup_has_wpe = false): array {
-        // The running SitesSaver must never be overwritten by an older copy
-        // inside the backup (pre-1.1.7 backups contain one).
+        // The running SitesSaver must never be overwritten by a copy of
+        // itself inside the backup.
         $running_plugin_dir = sitessaver_own_plugin_folder();
         $uploads_skip = (is_multisite() && get_current_blog_id() === 1) ? ['sites'] : [];
         $areas = sitessaver_site_areas();
@@ -1171,41 +1174,6 @@ final class Import {
     }
 
     /**
-     * Write a minimal .htaccess to wp-content/uploads/ that registers modern
-     * image MIME types (webp/avif/svg). Idempotent: if a SitesSaver block
-     * is already present we leave the file alone; if the file doesn't exist
-     * or doesn't contain our marker we append our block.
-     *
-     * Harmless on Nginx (Nginx ignores .htaccess). On Apache shared hosts
-     * without `AllowOverride FileInfo` this is also harmless: directives
-     * are ignored but nothing breaks.
-     */
-    private static function ensure_uploads_mime_htaccess(): void {
-        $upload_dir = wp_upload_dir();
-        if (empty($upload_dir['basedir'])) {
-            return;
-        }
-
-        $htaccess_path = $upload_dir['basedir'] . '/.htaccess';
-        $marker        = '# BEGIN SitesSaver-MIME';
-        $block         = $marker . "\n"
-            . "<IfModule mod_mime.c>\n"
-            . "    AddType image/webp .webp\n"
-            . "    AddType image/avif .avif\n"
-            . "    AddType image/svg+xml .svg .svgz\n"
-            . "</IfModule>\n"
-            . "# END SitesSaver-MIME\n";
-
-        $existing = file_exists($htaccess_path) ? (string) @file_get_contents($htaccess_path) : '';
-        if (str_contains($existing, $marker)) {
-            return;
-        }
-
-        $new_contents = $existing === '' ? $block : rtrim($existing) . "\n\n" . $block;
-        @file_put_contents($htaccess_path, $new_contents);
-    }
-
-    /**
      * Decide whether a file is a candidate for URL rewriting.
      *
      * We only touch source-text files inside plugins/themes. Skip:
@@ -1294,8 +1262,8 @@ final class Import {
         global $wpdb;
 
         // Transients: raw SQL, no hook side effects.
-        $wpdb->query("DELETE FROM {$wpdb->options} WHERE option_name LIKE '_transient_%'");
-        $wpdb->query("DELETE FROM {$wpdb->options} WHERE option_name LIKE '_site_transient_%'");
+        $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like('_transient_') . '%'));
+        $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like('_site_transient_') . '%'));
 
         // Generate a one-time finalize token. Why: after the database restore,
         // wp_users / auth salts / capabilities come from the BACKUP, but the
@@ -1355,9 +1323,8 @@ final class Import {
      * redirect_to target, where Admin::handle_post_import_finalisation
      * runs the deferred work under a clean, freshly-authenticated session.
      *
-     * Two details below are load-bearing; both were reproduced against a live
-     * WP 7.1 install, and getting either wrong dumps the user on the dashboard
-     * instead of Settings > Permalinks:
+     * Two details below are load-bearing; getting either wrong puts the user
+     * on the dashboard instead of Settings > Permalinks:
      *
      * 1. `reauth=1`. The premise that a pre-restore cookie "won't validate"
      *    only holds when the backup carries different auth salts. Restoring a
@@ -1410,8 +1377,8 @@ final class Import {
         // request for the login slug from an already-authenticated user and
         // bounce it to wp-admin BEFORE wp-login.php runs, so reauth=1 never
         // clears the cookie: the user stays logged in and lands on the
-        // dashboard instead of Settings > Permalinks. Reproduced against
-        // Admin Speedboost's hide-login module. Instead we hit our own
+        // dashboard instead of Settings > Permalinks (hide-login modules do
+        // this). Instead we hit our own
         // admin-post.php action, which clears the session server-side and
         // then redirects to the login screen (see Admin::handle_finalize_logout).
         // admin-post.php is left alone by those plugins for both logged-in

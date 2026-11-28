@@ -145,6 +145,9 @@ final class Archive {
         return $zip;
     }
 
+    /** Largest manifest.json a restore reads. */
+    public const MANIFEST_MAX = 1048576;
+
     /**
      * The bytes of one entry, or false when it cannot be read.
      *
@@ -165,23 +168,14 @@ final class Archive {
         if ($source === false) {
             return false;
         }
-        $data = '';
         try {
-            while (!feof($source)) {
-                // A damaged entry warns from zlib; the caller reports it.
-                $part = @fread($source, 1024 * 1024);
-                if ($part === false || $part === '') {
-                    break;
-                }
-                $data .= $part;
-                if (strlen($data) > (int) $stat['size']) {
-                    return false;
-                }
-            }
+            // Never more than $max + 1 bytes, whatever the header says. A
+            // damaged entry warns from zlib; the caller reports it.
+            $data = @stream_get_contents($source, $max + 1);
         } finally {
             fclose($source);
         }
-        return strlen($data) === (int) $stat['size'] ? $data : false;
+        return is_string($data) && strlen($data) <= $max && strlen($data) === (int) $stat['size'] ? $data : false;
     }
 
     /**
@@ -391,7 +385,9 @@ final class Archive {
      * two dots ("photo..jpg", "my..report.pdf") is legal on every filesystem and does
      * occur in real uploads; rejecting those would abort a whole restore with
      * "Failed to extract backup archive.". Absolute paths, Windows drive prefixes and
-     * NUL bytes are still refused.
+     * NUL bytes are still refused. On Windows a ':' (alternate data stream) and a
+     * name ending in '.' or ' ' (Windows drops those, so two names would land on the
+     * same file) are refused too; on other systems those are ordinary names.
      */
     public static function is_unsafe_relative_path(string $path): bool {
         $p = str_replace('\\', '/', $path);
@@ -401,8 +397,15 @@ final class Archive {
         if ($p[0] === '/' || preg_match('#^[A-Za-z]:#', $p) === 1) {
             return true;
         }
+        $windows = DIRECTORY_SEPARATOR === '\\';
+        if ($windows && str_contains($p, ':')) {
+            return true;
+        }
         foreach (explode('/', $p) as $segment) {
             if ($segment === '..') {
+                return true;
+            }
+            if ($windows && $segment !== '' && in_array(substr($segment, -1), ['.', ' '], true)) {
                 return true;
             }
         }

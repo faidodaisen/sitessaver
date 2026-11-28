@@ -100,7 +100,7 @@ final class Ajax {
             wp_send_json_error(['message' => __('Permission denied.', 'sitessaver')], 403);
         }
 
-        // 'local', 'gdrive', 'both' (1.5.x) or '<remote>[+local]' from an addon.
+        // 'local', 'gdrive', 'both' or '<remote>[+local]' from an addon.
         $destination = sanitize_text_field(wp_unslash($_POST['export_destination'] ?? 'local'));
         if (!Destinations::is_valid($destination)) {
             $destination = 'local';
@@ -137,8 +137,7 @@ final class Ajax {
         wp_send_json_success([
             'status'        => $status,
             'steps'         => $steps,
-            // Progress-job id of the remote upload (name kept from 1.5.x;
-            // for Google Drive it is the same id as before).
+            // Progress-job id of the remote upload.
             'gdrive_job_id' => Export::remote_job_id($status['uid'], Destinations::parse($destination)['remote']),
             // False means the loopback request could not be made (some hosts
             // block self-requests); the client then drives the steps itself.
@@ -557,8 +556,8 @@ final class Ajax {
         // (e.g. Daily for recent restore points plus Monthly as an archive).
         $posted = isset($_POST['frequencies']) ? map_deep(wp_unslash($_POST['frequencies']), 'sanitize_text_field') : [];
         if (is_string($posted)) {
-            // Tolerate a single scalar, which is what a legacy client or a
-            // hand-written request is most likely to send.
+            // Tolerate a single scalar, which a hand-written request is
+            // most likely to send.
             $posted = [$posted];
         }
 
@@ -604,8 +603,7 @@ final class Ajax {
         $schedule = [
             'enabled'     => (bool) sanitize_text_field(wp_unslash($_POST['enabled'] ?? '')),
             'frequencies' => $frequencies,
-            // Kept in sync for anything still reading the old single-value
-            // key (and so downgrading the plugin does not lose the setting).
+            // The single-value key, kept in sync with the list.
             'frequency'   => $frequencies[0] ?? 'daily',
             'retention'   => $retention,
             // Backup mode. Anything that isn't an explicit 'incremental'
@@ -952,9 +950,9 @@ final class Ajax {
     }
 
     // ---------------------------------------------------------------
-    // Generic remote destinations (addon providers). Google Drive keeps
-    // its own sitessaver_gdrive_* endpoints from 1.5.x; these take a
-    // `dest` id and work for every registered Destination.
+    // Generic remote destinations (addon providers). Google Drive has
+    // its own sitessaver_gdrive_* endpoints; these take a `dest` id and
+    // work for every registered Destination.
     // ---------------------------------------------------------------
 
     private function remote_from_request(string $id): Destination {
@@ -1199,17 +1197,27 @@ final class Ajax {
             wp_send_json_error(['message' => __('Permission denied.', 'sitessaver')], 403);
         }
 
-        $upload_id = $this->posted_upload_id();
-        if (!Chunk_Store::valid_id($upload_id)) {
+        // The id must already be exactly valid: nothing is stripped to make it fit.
+        $upload_id = isset($_POST['upload_id']) && is_string($_POST['upload_id']) ? sanitize_key(wp_unslash($_POST['upload_id'])) : '';
+        if (!Chunk_Store::valid_id($upload_id) || $upload_id !== wp_unslash($_POST['upload_id'])) {
             wp_send_json_error(Errors::payload('upload_page_outdated', 'Invalid upload ID.'), 400);
         }
 
-        $chunk_index  = (int) sanitize_text_field(wp_unslash($_POST['chunk_index'] ?? '-1'));
-        $total_chunks = (int) sanitize_text_field(wp_unslash($_POST['total_chunks'] ?? '0'));
-        $total_size   = (int) sanitize_text_field(wp_unslash($_POST['total_size'] ?? '0'));
+        // Whole numbers written with digits only.
+        $chunk_index  = isset($_POST['chunk_index']) && is_string($_POST['chunk_index']) ? sanitize_text_field(wp_unslash($_POST['chunk_index'])) : '';
+        $total_chunks = isset($_POST['total_chunks']) && is_string($_POST['total_chunks']) ? sanitize_text_field(wp_unslash($_POST['total_chunks'])) : '';
+        $total_size   = isset($_POST['total_size']) && is_string($_POST['total_size']) ? sanitize_text_field(wp_unslash($_POST['total_size'])) : '';
         $filename     = sanitize_file_name(wp_unslash($_POST['filename'] ?? ''));
+        foreach (['chunk_index' => $chunk_index, 'total_chunks' => $total_chunks, 'total_size' => $total_size] as $field => $digits) {
+            if (!ctype_digit($digits) || strlen($digits) > 15 || $digits !== wp_unslash($_POST[$field])) {
+                wp_send_json_error(Errors::payload('upload_page_outdated', 'Invalid ' . $field . '.'), 400);
+            }
+        }
+        $chunk_index  = (int) $chunk_index;
+        $total_chunks = (int) $total_chunks;
+        $total_size   = (int) $total_size;
 
-        if ($total_chunks < 1 || $total_chunks > Chunk_Store::MAX_CHUNKS || $chunk_index < 0 || $chunk_index >= $total_chunks) {
+        if ($total_chunks < 1 || $total_chunks > Chunk_Store::MAX_CHUNKS || $chunk_index >= $total_chunks || $total_size <= 0) {
             wp_send_json_error(Errors::payload('upload_page_outdated', "Invalid chunk index {$chunk_index}/{$total_chunks}."), 400);
         }
 
@@ -1224,13 +1232,25 @@ final class Ajax {
         $chunk_size = isset($_FILES['chunk']['size']) ? absint($_FILES['chunk']['size']) : 0;
         if ($chunk_err !== UPLOAD_ERR_OK || $chunk_tmp === '' || !is_uploaded_file($chunk_tmp)) {
             wp_send_json_error(Errors::report(
-                $chunk_err === UPLOAD_ERR_CANT_WRITE ? 'upload_disk_full' : 'upload_failed',
+                $chunk_err === UPLOAD_ERR_CANT_WRITE ? 'upload_disk_full' : (in_array($chunk_err, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) ? 'request_too_large' : 'upload_failed'),
                 'PHP rejected chunk upload (UPLOAD_ERR ' . $chunk_err . ').',
                 ['upload_id' => $upload_id, 'chunk' => $chunk_index, 'total' => $total_chunks]
             ));
         }
 
-        $store = Chunk_Store::open($upload_id);
+        $store = Chunk_Store::open($upload_id, false);
+        if ($store === null && $chunk_index > 0) {
+            wp_send_json_error(array_merge(
+                Errors::payload('upload_interrupted', "Chunk {$chunk_index} of an upload that was not started."),
+                ['next_index' => 0]
+            ), 409);
+        }
+        if ($store === null) {
+            if (Chunk_Store::active_count() >= Chunk_Store::MAX_ACTIVE) {
+                wp_send_json_error(Errors::report('upload_too_many', 'Too many uploads in progress.', ['upload_id' => $upload_id]), 429);
+            }
+            $store = Chunk_Store::open($upload_id);
+        }
         if ($store === null) {
             wp_send_json_error(Errors::report('upload_failed', 'Cannot use the upload folder for ' . $upload_id, ['upload_id' => $upload_id]));
         }
@@ -1261,6 +1281,11 @@ final class Ajax {
         }
 
         $duplicate = $chunk_index < $received;
+        if (!$duplicate && $chunk_index === 0 && !$store->has_room($total_size)) {
+            $store->unlock();
+            $store->discard();
+            wp_send_json_error(Errors::report('upload_disk_full', sprintf('Not enough free space for a %d byte upload.', $total_size), ['upload_id' => $upload_id]));
+        }
         if (!$duplicate) {
             $store->begin($filename, $total_chunks, $total_size);
             if (!$store->put($chunk_index, $chunk_tmp, $chunk_size)) {
@@ -1288,17 +1313,6 @@ final class Ajax {
     }
 
     /**
-     * The upload id from the request, or '' when it is not exactly a valid
-     * id. Nothing is stripped to make it fit: an id that sanitize_key()
-     * would change (dots, slashes, '://', capitals) is refused.
-     */
-    private function posted_upload_id(): string {
-        $raw = isset($_POST['upload_id']) ? sanitize_text_field(wp_unslash($_POST['upload_id'])) : '';
-        $id  = sanitize_key($raw);
-        return ($id === $raw && Chunk_Store::valid_id($id)) ? $id : '';
-    }
-
-    /**
      * Carry on joining an upload whose chunks are all in. The browser calls
      * this after a reply that said "assembling".
      */
@@ -1310,8 +1324,12 @@ final class Ajax {
             wp_send_json_error(['message' => __('Permission denied.', 'sitessaver')], 403);
         }
 
-        $upload_id = $this->posted_upload_id();
-        $store     = Chunk_Store::valid_id($upload_id) ? Chunk_Store::open($upload_id, false) : null;
+        // The id must already be exactly valid: nothing is stripped to make it fit.
+        $upload_id = isset($_POST['upload_id']) && is_string($_POST['upload_id']) ? sanitize_key(wp_unslash($_POST['upload_id'])) : '';
+        if (!Chunk_Store::valid_id($upload_id) || $upload_id !== wp_unslash($_POST['upload_id'])) {
+            wp_send_json_error(Errors::payload('upload_page_outdated', 'Invalid upload ID.'), 400);
+        }
+        $store = Chunk_Store::open($upload_id, false);
         if ($store === null) {
             wp_send_json_error(Errors::payload('upload_interrupted', 'Unknown upload ' . $upload_id), 400);
         }
@@ -1390,8 +1408,9 @@ final class Ajax {
             wp_send_json_error(['message' => __('Permission denied.', 'sitessaver')], 403);
         }
 
-        $upload_id = $this->posted_upload_id();
-        if (!Chunk_Store::valid_id($upload_id)) {
+        // The id must already be exactly valid: nothing is stripped to make it fit.
+        $upload_id = isset($_POST['upload_id']) && is_string($_POST['upload_id']) ? sanitize_key(wp_unslash($_POST['upload_id'])) : '';
+        if (!Chunk_Store::valid_id($upload_id) || $upload_id !== wp_unslash($_POST['upload_id'])) {
             wp_send_json_error(Errors::payload('upload_page_outdated', 'Invalid upload ID.'), 400);
         }
 
@@ -1416,9 +1435,10 @@ final class Ajax {
             wp_send_json_error(['message' => __('Permission denied.', 'sitessaver')], 403);
         }
 
-        $upload_id = $this->posted_upload_id();
-        if (!Chunk_Store::valid_id($upload_id)) {
-            wp_send_json_error(['message' => __('Invalid upload ID.', 'sitessaver')]);
+        // The id must already be exactly valid: nothing is stripped to make it fit.
+        $upload_id = isset($_POST['upload_id']) && is_string($_POST['upload_id']) ? sanitize_key(wp_unslash($_POST['upload_id'])) : '';
+        if (!Chunk_Store::valid_id($upload_id) || $upload_id !== wp_unslash($_POST['upload_id'])) {
+            wp_send_json_error(['message' => __('Invalid upload ID.', 'sitessaver')], 400);
         }
 
         $store = Chunk_Store::open($upload_id, false);
@@ -1580,7 +1600,7 @@ final class Ajax {
         $token = sanitize_text_field(wp_unslash($_POST['token'] ?? ''));
 
         $job = Restore_Job::get($id);
-        if ($job === null || !Restore_Job::verify_token($job, $token)) {
+        if ($job === null || !Restore_Job::verify_token($job, $token) || (int) ($job['blog_id'] ?? 0) !== get_current_blog_id()) {
             wp_send_json_error(['message' => 'Unknown restore job.'], 404);
         }
 
@@ -1625,11 +1645,7 @@ final class Ajax {
             wp_die(esc_html__('Permission denied.', 'sitessaver'), '', ['response' => 403]);
         }
 
-        nocache_headers();
-        header('Content-Type: text/plain; charset=utf-8');
-        header('Content-Disposition: attachment; filename="sitessaver-log-' . gmdate('Ymd-His') . '.txt"');
-        echo Log::as_text(); // phpcs:ignore WordPress.Security.EscapeOutput -- plain-text download.
-        exit;
+        Backup_Download::send_text('sitessaver-log-' . gmdate('Ymd-His') . '.txt', Log::as_text());
     }
 
     public function handle_log_clear(): void {

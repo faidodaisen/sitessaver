@@ -19,9 +19,9 @@ defined('ABSPATH') || exit;
  *
  * The browser only starts a job and then polls for its state. Every
  * request it makes is short. The work runs in a detached loopback request
- * (same mechanism the export worker has used since 1.4.1); on hosts that
- * block loopbacks, the browser runs it in-request instead, and still reads
- * progress through polling, so even a gateway timeout no longer hides the
+ * (the same mechanism the export worker uses); on hosts that block
+ * loopbacks, the browser runs it in-request instead, and still reads
+ * progress through polling, so a gateway timeout does not hide the
  * outcome.
  *
  * Job state lives in a FILE, not the options table, on purpose: the restore
@@ -91,7 +91,7 @@ final class Restore_Job {
     }
 
     public static function valid_id(string $id): bool {
-        return (bool) preg_match('/^[a-z0-9]{16}$/', $id);
+        return (bool) preg_match('/^[a-z0-9]{16}\z/', $id);
     }
 
     /**
@@ -125,7 +125,7 @@ final class Restore_Job {
         $path = self::path((string) $job['id']);
         $tmp  = $path . '.' . wp_generate_password(8, false, false) . '.tmp';
         $json = wp_json_encode($job, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        if (!is_string($json)) {
+        if (!is_string($json) || !self::valid_id((string) $job['id']) || wp_is_stream($path) || !sitessaver_path_within((string) realpath(dirname($path)), (string) realpath(sitessaver_storage_root()))) {
             return;
         }
         if (@file_put_contents($tmp, $json, LOCK_EX) !== false) {
@@ -264,7 +264,12 @@ final class Restore_Job {
         if (!is_dir($dir)) {
             wp_mkdir_p($dir);
         }
-        $h = @fopen(self::lock_path($id), 'c');
+        // Built from the jobs folder and a checked job id: a local file.
+        $local_lock_file = self::lock_path($id);
+        if (!self::valid_id($id) || wp_is_stream($local_lock_file) || !sitessaver_path_within((string) realpath(dirname($local_lock_file)), (string) realpath(sitessaver_storage_root()))) {
+            return false;
+        }
+        $h = @fopen($local_lock_file, 'c');
         if ($h === false) {
             return false;
         }
@@ -289,7 +294,11 @@ final class Restore_Job {
         if (self::$lock_handle !== null && self::$current === $id) {
             return true;
         }
-        $h = @fopen(self::lock_path($id), 'c');
+        $local_lock_file = self::lock_path($id);
+        if (!self::valid_id($id) || wp_is_stream($local_lock_file) || !sitessaver_path_within((string) realpath(dirname($local_lock_file)), (string) realpath(sitessaver_storage_root()))) {
+            return false;
+        }
+        $h = @fopen($local_lock_file, 'c');
         if ($h === false) {
             return false;
         }
@@ -661,8 +670,7 @@ final class Restore_Job {
      * may name SitesSaver under a different folder (or not at all). The
      * browser's status poll goes through admin-ajax and needs this plugin
      * loaded to get an answer, so make sure the running copy is active.
-     * Deferred finalisation sets the backup's own list afterwards, exactly
-     * as before.
+     * Deferred finalisation sets the backup's own list afterwards.
      */
     public static function keep_plugin_active(): void {
         if (self::$current === null || !defined('SITESSAVER_FILE')) {

@@ -25,10 +25,12 @@ final class Backup_Download {
      * @param string $file Backup file name (already passed through sanitize_file_name()).
      */
     public static function send(string $file): void {
-        $path = sitessaver_resolve_backup_path($file);
-        if ($path === null) {
-            wp_die(esc_html__('Backup not found.', 'sitessaver'));
+        // A .zip whose realpath is inside this site's backup folder, or null.
+        $local_backup_file = sitessaver_resolve_backup_path($file);
+        if ($local_backup_file === null) {
+            wp_die(esc_html__('Backup not found.', 'sitessaver'), '', ['response' => 404]);
         }
+        $path = $local_backup_file;
 
         $size  = (int) filesize($path);
         $start = 0;
@@ -36,17 +38,30 @@ final class Backup_Download {
         $range = isset($_SERVER['HTTP_RANGE']) ? sanitize_text_field(wp_unslash($_SERVER['HTTP_RANGE'])) : '';
 
         if ($range !== '') {
-            // "bytes=start-end" or "bytes=start-".
-            if (!preg_match('/^bytes=(\d+)-(\d*)$/', $range, $m)) {
+            // "bytes=start-end", "bytes=start-" or the last N bytes "bytes=-N".
+            if (!preg_match('/^bytes=(\d*)-(\d*)\z/', $range, $m) || ($m[1] === '' && $m[2] === '')) {
                 self::not_satisfiable($size);
             }
-            $start = (int) $m[1];
-            $end   = $m[2] !== '' ? (int) $m[2] : $size - 1;
-            if ($start > $end || $start >= $size || $end >= $size) {
+            if ($m[1] === '') {
+                $suffix = (int) $m[2];
+                if ($suffix <= 0 || $size === 0) {
+                    self::not_satisfiable($size);
+                }
+                $start = max(0, $size - $suffix);
+                $end   = $size - 1;
+            } else {
+                $start = (int) $m[1];
+                $end   = $m[2] !== '' ? min((int) $m[2], $size - 1) : $size - 1;
+            }
+            if ($start > $end || $start >= $size) {
                 self::not_satisfiable($size);
             }
         }
 
+        $dir = realpath(sitessaver_storage_dir());
+        if (wp_is_stream($path) || $dir === false || !sitessaver_path_within((string) realpath(dirname($path)), $dir)) {
+            wp_die(esc_html__('Backup not found.', 'sitessaver'), '', ['response' => 404]);
+        }
         $handle = fopen($path, 'rb');
         if ($handle === false) {
             wp_die(esc_html__('Cannot read backup file.', 'sitessaver'));
@@ -67,6 +82,7 @@ final class Backup_Download {
             header("Content-Range: bytes {$start}-{$end}/{$size}");
         }
         header('Content-Type: application/octet-stream');
+        header('X-Content-Type-Options: nosniff');
         header('Content-Disposition: attachment; filename="' . basename($path) . '"');
         header('Content-Length: ' . $length);
         header('Content-Transfer-Encoding: binary');
@@ -93,6 +109,18 @@ final class Backup_Download {
         }, 3600);
 
         fclose($handle);
+        exit;
+    }
+
+    /**
+     * Send text as a plain-text file download and end the request.
+     */
+    public static function send_text(string $filename, string $text): void {
+        nocache_headers();
+        header('Content-Type: text/plain; charset=utf-8');
+        header('X-Content-Type-Options: nosniff');
+        header('Content-Disposition: attachment; filename="' . sanitize_file_name($filename) . '"');
+        echo $text; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- A text/plain file download (Content-Type set above), not HTML.
         exit;
     }
 
