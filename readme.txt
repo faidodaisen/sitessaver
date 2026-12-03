@@ -4,7 +4,7 @@ Tags: backup, restore, migration, google drive, schedule
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.6.5
+Stable tag: 1.6.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -80,7 +80,7 @@ Include the reference code from the error message and the log from Help > Troubl
 
 == External services ==
 
-SitesSaver works without contacting any outside service. Local backups, restores and migration stay on your server. The plugin connects to outside services when you choose to connect Google Drive and, in the copy installed from GitHub, to look for updates. The services involved are listed below.
+SitesSaver works without contacting any outside service. Local backups, restores and migration stay on your server. The plugin only connects to outside services when you choose to connect Google Drive. The services involved are listed below.
 
 **Google Drive API (Google LLC)**
 
@@ -102,16 +102,6 @@ Google requires a registered app with a client secret for Drive access. A secret
 * SitesSaver Terms of Use: https://sitessaver.com/terms.html
 * SitesSaver Privacy Policy: https://sitessaver.com/privacy.html
 
-**GitHub (GitHub, Inc.), copy installed from GitHub only**
-
-The copy of SitesSaver downloaded from GitHub releases declares an Update URI and looks for its own updates there. The copy from the WordPress plugin directory does not contain this code.
-
-* What is sent: a request for the list of SitesSaver releases, with a User-Agent that names the SitesSaver version and your site address. When you update, the release ZIP is downloaded from GitHub.
-* When: when WordPress checks for plugin updates (about twice a day, the answer is kept for 6 hours) and when you click Check for updates in SitesSaver > Settings.
-* Endpoints: `https://api.github.com/repos/faidodaisen/sitessaver/releases` and the release download on `https://github.com`.
-* GitHub Terms of Service: https://docs.github.com/site-policy/github-terms/github-terms-of-service
-* GitHub Privacy Statement: https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement
-
 **Requests to your own site**
 
 To run long backups and restores in the background, and to check once a day whether the backup folder can be reached from the web, the plugin sends requests to your own site address. These do not go to any third party.
@@ -126,13 +116,15 @@ The Help page has an optional Donate link to PayPal (https://www.paypal.com/ncp/
 
 == Changelog ==
 
+= 1.6.6 =
+* Changed: updates now come from the WordPress.org plugin directory. The GitHub updater and its Settings section are removed. Sites on an earlier GitHub build move over with this update.
+
 = 1.6.5 =
 * Changed: an uploaded backup is stored piece by piece and joined once every piece is in. Large uploads finish over several short requests, and the piece size follows the server's upload limit.
 * Changed: a restore checks each database statement in full and refuses any that reads other tables, writes files or changes how quoted values are read.
 * Changed: a restore no longer adds MIME type rules to uploads/.htaccess, and a block added by an earlier version is removed.
 * Fixed: the backup folder check no longer mistakes a folder next to wp-content for one inside it.
 * Changed: the Remix Icon credit links to remixicon.com, and the icon styles only apply on SitesSaver screens.
-* Changed: a damaged backup no longer stays locked on Windows servers after a failed restore.
 
 = 1.6.4 =
 * Changed: a restore only runs the database statements a SitesSaver backup contains, checks each file against its stored checksum and only writes inside the expected folders.
@@ -194,6 +186,9 @@ The Help page has an optional Donate link to PayPal (https://www.paypal.com/ncp/
 * Warning when the backup folder is reachable from the web.
 
 == Upgrade Notice ==
+
+= 1.6.6 =
+Updates now come from WordPress.org. Recommended for sites that installed SitesSaver from GitHub.
 
 = 1.6.5 =
 Safer handling of uploaded backups and storage folder paths. Recommended for all users.

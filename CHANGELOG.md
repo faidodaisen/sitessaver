@@ -4,6 +4,14 @@ All notable changes to **SitesSaver** will be documented in this file. The forma
 
 ---
 
+## [1.6.6] - 2026-12-04
+
+### Changed: updates come from WordPress.org
+
+- SitesSaver is now in the WordPress.org plugin directory: https://wordpress.org/plugins/sitessaver/
+- The GitHub updater and its Settings section are removed. Sites on an earlier GitHub build move over with this update and then get every later update from WordPress.org like any other plugin.
+- The code is the build the WordPress.org plugin team reviewed and approved.
+
 ## [1.6.5] - 2026-11-28
 
 ### Changed: uploads in short pieces
