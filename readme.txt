@@ -78,6 +78,16 @@ The previous database is kept until the restore has finished, and the files it r
 
 Include the reference code from the error message and the log from Help > Troubleshooting Log when you ask for help on the support forum.
 
+== Screenshots ==
+
+1. Backups: every backup on this server with its label, size and date, plus restore, download and delete.
+2. Export: choose what goes into the backup and where to save it, then start it.
+3. Export in progress: each step is shown, and you can close the page while the backup keeps running on the server.
+4. Import: drop a backup ZIP onto the page to restore it or move a site to a new domain.
+5. Restore in progress: the database and files are put back step by step.
+6. Schedule: automatic daily and monthly backups, with retention and an email report after each run.
+7. Settings: connect Google Drive for off-site copies and choose who gets the backup emails.
+
 == External services ==
 
 SitesSaver works without contacting any outside service. Local backups, restores and migration stay on your server. The plugin only connects to outside services when you choose to connect Google Drive. The services involved are listed below.
