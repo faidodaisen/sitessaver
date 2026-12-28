@@ -72,7 +72,10 @@ final class GDrive {
 
     /**
      * Get the OAuth authorization URL (points to proxy).
-     * Proxy handles Google OAuth and redirects back with refresh_token.
+     * Proxy handles Google OAuth and redirects back with a short-lived code.
+     * The code is only worth something together with the verifier, which never
+     * leaves this server until the exchange, so no token appears in a URL or
+     * an access log.
      *
      * Generates a single-use `state` token bound to the current user and stored
      * in a short-lived transient, forwarded to the proxy. The proxy must echo
@@ -82,12 +85,14 @@ final class GDrive {
     public static function get_auth_url(): string {
         $callback_url = admin_url('admin.php?page=sitessaver-settings');
 
-        $state = wp_generate_password(32, false, false);
-        set_transient(self::state_key(), $state, self::STATE_TTL);
+        $state    = wp_generate_password(32, false, false);
+        $verifier = wp_generate_password(64, false, false);
+        set_transient(self::state_key(), ['state' => $state, 'verifier' => $verifier], self::STATE_TTL);
 
         return self::PROXY_URL . '/v1/gdrive/authorize?' . http_build_query([
-            'callback_url' => $callback_url,
-            'state'        => $state,
+            'callback_url'   => $callback_url,
+            'state'          => $state,
+            'code_challenge' => hash('sha256', $verifier),
         ]);
     }
 
@@ -101,26 +106,37 @@ final class GDrive {
 
     /**
      * Handle the OAuth callback from proxy.
-     * Called when proxy redirects back with ?sitessaver_gdrive_token=xxx
+     * Called when proxy redirects back with ?sitessaver_gdrive_code=xxx
      */
     public static function handle_callback(): array {
         // An OAuth redirect cannot carry a WordPress nonce; the one-time
         // `state` value issued before the redirect is checked below instead.
-        $refresh_token = sanitize_text_field(wp_unslash($_GET['sitessaver_gdrive_token'] ?? ''));
-        $status        = sanitize_text_field(wp_unslash($_GET['sitessaver_gdrive_status'] ?? ''));
+        $code           = sanitize_text_field(wp_unslash($_GET['sitessaver_gdrive_code'] ?? ''));
+        $status         = sanitize_text_field(wp_unslash($_GET['sitessaver_gdrive_status'] ?? ''));
         $received_state = sanitize_text_field(wp_unslash($_GET['state'] ?? ''));
 
-        if ($refresh_token === '' || $status !== 'connected') {
+        if ($code === '' || $status !== 'connected') {
             return ['success' => false, 'message' => __('Google Drive connection failed.', 'sitessaver')];
         }
 
-        // CSRF guard: verify the state token returned by the proxy matches the
+        // CSRF guard: the state returned by the proxy must match the
         // single-use value we issued on get_auth_url().
-        $expected_state = get_transient(self::state_key());
+        $pending = get_transient(self::state_key());
         delete_transient(self::state_key()); // single-use.
 
-        if ($expected_state === false || $received_state === '' || !hash_equals((string) $expected_state, $received_state)) {
+        if (!is_array($pending) || $received_state === '' || !hash_equals((string) ($pending['state'] ?? ''), $received_state)) {
             return ['success' => false, 'message' => __('Google Drive connection rejected: invalid or expired security token. Please try connecting again.', 'sitessaver')];
+        }
+
+        $response = wp_remote_post(self::PROXY_URL . '/v1/gdrive/exchange', [
+            'headers' => ['Content-Type' => 'application/json'],
+            'body'    => wp_json_encode(['code' => $code, 'verifier' => (string) ($pending['verifier'] ?? '')]),
+            'timeout' => 15,
+        ]);
+        $body          = is_wp_error($response) ? null : json_decode(wp_remote_retrieve_body($response), true);
+        $refresh_token = is_array($body) ? (string) ($body['refresh_token'] ?? '') : '';
+        if ($refresh_token === '') {
+            return ['success' => false, 'message' => __('Google Drive connection failed: the sign-in could not be completed. Please try connecting again.', 'sitessaver')];
         }
 
         // Get initial access token via proxy.
@@ -130,9 +146,32 @@ final class GDrive {
             return ['success' => false, 'message' => __('Failed to obtain access token.', 'sitessaver')];
         }
 
+        self::forget_unreachable_folder($refreshed['access_token']);
         self::ensure_folder_exists($refreshed['access_token']);
 
         return ['success' => true, 'message' => __('Google Drive connected.', 'sitessaver')];
+    }
+
+    /**
+     * The stored folder may belong to another Google account (restored
+     * settings, a different account this time) or be in the bin. Uploads into
+     * it would fail, so let ensure_folder_exists() find or create one.
+     */
+    private static function forget_unreachable_folder(string $token): void {
+        $settings = self::settings();
+        if (empty($settings['gdrive_folder_id'])) {
+            return;
+        }
+        $response = wp_remote_get(self::API_URL . '/files/' . rawurlencode((string) $settings['gdrive_folder_id']) . '?fields=trashed', [
+            'headers' => ['Authorization' => 'Bearer ' . $token],
+            'timeout' => 20,
+        ]);
+        $code = (int) wp_remote_retrieve_response_code($response);
+        $body = json_decode((string) wp_remote_retrieve_body($response), true);
+        if ($code === 404 || ($code === 200 && !empty($body['trashed']))) {
+            $settings['gdrive_folder_id'] = '';
+            update_option('sitessaver_settings', $settings, false);
+        }
     }
 
     /**
@@ -234,7 +273,35 @@ final class GDrive {
             return $token_data;
         }
 
+        // Google no longer accepts the token. Remember it so the screens and
+        // reports can say so; the next successful refresh clears it. The
+        // relay's own "Token refresh failed." means it got no answer.
+        $stored = get_option('sitessaver_gdrive_token', []);
+        if ((int) wp_remote_retrieve_response_code($response) === 401
+            && ($body['error'] ?? '') !== 'Token refresh failed.'
+            && is_array($stored) && ($stored['refresh_token'] ?? '') === $refresh_token
+            && empty($stored['refused_at'])) {
+            $stored['refused_at'] = time();
+            update_option('sitessaver_gdrive_token', $stored, false);
+        }
+
         return null;
+    }
+
+    /** Google refused the stored connection; only connecting again helps. */
+    public static function needs_reconnect(): bool {
+        $token_data = get_option('sitessaver_gdrive_token', []);
+        return !empty($token_data['refresh_token']) && !empty($token_data['refused_at']);
+    }
+
+    /** Why there is no access token. */
+    private static function no_token_message(): string {
+        if (self::needs_reconnect()) {
+            return __('Google Drive no longer accepts this connection. Open SitesSaver > Settings and connect Google Drive again.', 'sitessaver');
+        }
+        return self::is_connected()
+            ? __('Google Drive could not be reached. The next backup will try again.', 'sitessaver')
+            : __('Google Drive not connected.', 'sitessaver');
     }
 
     /**
@@ -327,7 +394,7 @@ final class GDrive {
     private static function begin_resumable_session(string $file_path, string $filename, string $job_id, int $file_size): array {
         $token = self::get_token();
         if ($token === null) {
-            return ['session_url' => '', 'message' => __('Google Drive not connected.', 'sitessaver')];
+            return ['session_url' => '', 'message' => self::no_token_message()];
         }
 
         if (!empty($job_id)) {
@@ -777,7 +844,9 @@ final class GDrive {
     public static function list_files(): array {
         $token = self::get_token();
         if ($token === null) {
-            return ['files' => [], 'connected' => false];
+            return self::is_connected()
+                ? ['files' => [], 'connected' => true, 'error' => self::no_token_message()]
+                : ['files' => [], 'connected' => false];
         }
 
         $settings  = self::settings();
@@ -871,7 +940,7 @@ final class GDrive {
     public static function download(string $file_id): array {
         $token = self::get_token();
         if ($token === null) {
-            return ['success' => false, 'message' => __('Google Drive not connected.', 'sitessaver')];
+            return ['success' => false, 'message' => self::no_token_message()];
         }
 
         // Get file metadata.
@@ -1048,7 +1117,7 @@ final class GDrive {
     public static function delete(string $file_id): array {
         $token = self::get_token();
         if ($token === null) {
-            return ['success' => false, 'message' => __('Google Drive not connected.', 'sitessaver')];
+            return ['success' => false, 'message' => self::no_token_message()];
         }
 
         $response = wp_remote_request(self::API_URL . '/files/' . rawurlencode($file_id), [
@@ -1081,19 +1150,10 @@ final class GDrive {
     }
 
     /**
-     * Disconnect Google Drive (revoke token via proxy).
+     * Disconnect this site. Nothing is revoked at Google: Google would end the
+     * connection of every other site that uses the same Google account.
      */
     public static function disconnect(): void {
-        $token_data = get_option('sitessaver_gdrive_token', []);
-
-        if (!empty($token_data['refresh_token'])) {
-            wp_remote_post(self::PROXY_URL . '/v1/gdrive/revoke', [
-                'headers' => ['Content-Type' => 'application/json'],
-                'body'    => wp_json_encode(['refresh_token' => $token_data['refresh_token']]),
-                'timeout' => 10,
-            ]);
-        }
-
         delete_option('sitessaver_gdrive_token');
     }
 }

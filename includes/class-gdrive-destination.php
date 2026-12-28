@@ -33,7 +33,7 @@ final class GDrive_Destination extends Destination {
     }
 
     public function callback_param(): string {
-        return 'sitessaver_gdrive_token';
+        return 'sitessaver_gdrive_code';
     }
 
     public function handle_callback(): array {

@@ -39,8 +39,9 @@ $sitessaver_remove_mime = static function () {
 };
 
 /**
- * Google Drive token (best-effort revoke through the proxy), cron events,
- * options and transients of the current site.
+ * Cron events, options (the Google Drive token among them) and transients of
+ * the current site. The token is not revoked at Google: that would end the
+ * connection of every other site using the same Google account.
  *
  * Scheduled backups register one event per frequency, with the frequency
  * key passed as a cron argument; wp_clear_scheduled_hook() only removes
@@ -50,15 +51,6 @@ $sitessaver_clean_site = static function () use ($sitessaver_remove_mime) {
     global $wpdb;
 
     $sitessaver_remove_mime();
-
-    $token = get_option('sitessaver_gdrive_token');
-    if (is_array($token) && !empty($token['refresh_token'])) {
-        wp_remote_post('https://api.sitessaver.com/v1/gdrive/revoke', [
-            'headers' => ['Content-Type' => 'application/json'],
-            'body'    => wp_json_encode(['refresh_token' => $token['refresh_token']]),
-            'timeout' => 10,
-        ]);
-    }
 
     wp_clear_scheduled_hook('sitessaver_scheduled_backup');
     wp_clear_scheduled_hook('sitessaver_export_watchdog');

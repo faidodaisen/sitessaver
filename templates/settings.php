@@ -13,6 +13,7 @@ if (is_array($sitessaver_notice)) {
 $sitessaver_settings = get_option('sitessaver_settings', []);
 $sitessaver_token    = get_option('sitessaver_gdrive_token', []);
 $sitessaver_is_connected = !empty($sitessaver_token['refresh_token']);
+$sitessaver_reconnect = \SitesSaver\GDrive::needs_reconnect();
 
 $sitessaver_brand        = \SitesSaver\Mailer::branding();
 $sitessaver_notify_email = get_option('sitessaver_schedule', []);
@@ -48,7 +49,7 @@ if ($sitessaver_notify_email === '') {
                 <i class="ri-drive-line"></i>
                 <?php esc_html_e('Google Drive Integration', 'sitessaver'); ?>
             </h2>
-            <?php if ($sitessaver_is_connected) : ?>
+            <?php if ($sitessaver_is_connected && !$sitessaver_reconnect) : ?>
                 <span class="badge badge-blue"><?php esc_html_e('Connected', 'sitessaver'); ?></span>
             <?php endif; ?>
         </div>
@@ -60,6 +61,18 @@ if ($sitessaver_notify_email === '') {
                     <h3 style="margin-top: 0; color: var(--sitessaver-text-main);"><?php esc_html_e('Cloud Storage Not Configured', 'sitessaver'); ?></h3>
                     <p style="margin-bottom: 24px; font-size: 16px; color: var(--sitessaver-text-muted);">
                         <?php esc_html_e('Connect your Google Drive to automatically store backups in the cloud and sync across multiple sites.', 'sitessaver'); ?>
+                    </p>
+                    <a href="<?php echo esc_url(\SitesSaver\GDrive::get_auth_url()); ?>" class="btn btn-success" style="padding: 12px 24px;">
+                        <i class="ri-google-fill"></i>
+                        <?php esc_html_e('Connect Google Drive', 'sitessaver'); ?>
+                    </a>
+                </div>
+
+            <?php elseif ($sitessaver_reconnect) : ?>
+                <div style="text-align: center; padding: 24px 0;" role="alert">
+                    <h3 style="margin: 0 0 8px 0; color: var(--sitessaver-danger);"><?php esc_html_e('Google Drive needs to be connected again', 'sitessaver'); ?></h3>
+                    <p style="margin: 0 auto 24px; max-width: 60ch; font-size: 16px; color: var(--sitessaver-text-muted);">
+                        <?php esc_html_e('Google no longer accepts this connection, so backups are not being uploaded. Backups already in your Drive are safe. Connect with the same Google account to carry on in the same folder.', 'sitessaver'); ?>
                     </p>
                     <a href="<?php echo esc_url(\SitesSaver\GDrive::get_auth_url()); ?>" class="btn btn-success" style="padding: 12px 24px;">
                         <i class="ri-google-fill"></i>

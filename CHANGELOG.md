@@ -4,6 +4,28 @@ All notable changes to **SitesSaver** will be documented in this file. The forma
 
 ---
 
+## [1.6.7] - 2026-12-28
+
+### Fixed: Google Drive backups stopping on other sites
+
+- Disconnecting Google Drive on one site, or deleting the plugin there, no longer stops Drive backups on other sites that use the same Google account.
+- When Google stops accepting a connection, SitesSaver says so on its screens and in the email report, and Settings offers to connect again straight away.
+- After connecting, a stored Drive folder that belongs to another account or is in the bin is replaced with a working one.
+
+### Fixed: page builder links after a move
+
+- Moving from https to http, to an address with a port or out of a subfolder now also updates links stored as JSON, as Elementor and other page builders do.
+
+### Changed: connections stay with their site
+
+- Backups no longer contain the Google Drive connection or the key of the schedule URL. A restore keeps the ones of the site it runs on, also when the backup was made by an earlier version. After moving to a new server, connect Google Drive once.
+- Connecting Google Drive no longer puts the Google token in a web address.
+
+### Changed: a stricter address change during a restore
+
+- Site addresses are changed inside each stored value on its own, so text in one value cannot affect the next one.
+- Every database statement is checked after its addresses are changed, not before.
+
 ## [1.6.6] - 2026-12-04
 
 ### Changed: updates come from WordPress.org

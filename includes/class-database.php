@@ -486,10 +486,19 @@ final class Database {
     }
 
     /**
+     * Options that open something outside the backup: cloud connections and
+     * the key of the schedule trigger URL. They belong to the site they were
+     * made on, so they are never written to a backup, and a restore keeps the
+     * ones of the site it runs on (keep_connections()).
+     */
+    private const CONNECTION_OPTIONS = "(option_name LIKE 'sitessaver\\_%\\_token' OR option_name = 'sitessaver_cron_key')";
+
+    /**
      * Per-table row filter applied during export.
      *
-     * Only the options table is filtered, and only to exclude SitesSaver's own
-     * transient export/import state. Everything else is dumped verbatim.
+     * Only the options table is filtered: SitesSaver's own transient
+     * export/import state and its connections. Everything else is dumped
+     * verbatim.
      *
      * Returns a bare boolean condition, no `WHERE` (or an empty string). The
      * fragment contains no user input (the LIKE patterns are literals), so it
@@ -504,7 +513,8 @@ final class Database {
              . " AND option_name NOT LIKE '\\_transient\\_timeout\\_sitessaver\\_%'"
              . " AND option_name NOT LIKE '\\_site\\_transient\\_sitessaver\\_%'"
              . " AND option_name NOT LIKE '\\_site\\_transient\\_timeout\\_sitessaver\\_%'"
-             . " AND option_name <> 'sitessaver_pending_finalize'";
+             . " AND option_name <> 'sitessaver_pending_finalize'"
+             . ' AND NOT ' . self::CONNECTION_OPTIONS;
     }
 
     /**
@@ -1038,6 +1048,10 @@ final class Database {
 
             if (!empty($state['stage']) && empty($state['swapped'])) {
                 self::swap_staged($state, $save);
+            } elseif (($state['C'] ?? '') !== '') {
+                self::keep_connections($wpdb, $state['C'] . 'options', (string) $wpdb->options);
+                self::drop_prefixed((string) $state['C']);
+                wp_cache_flush();
             }
         } finally {
             self::$prefix_from = '';
@@ -1086,6 +1100,17 @@ final class Database {
         $old_url = (string) ($opt['old_url'] ?? '');
         $new_url = (string) ($opt['new_url'] ?? '');
 
+        // Without staging the live options table is replaced directly: put
+        // this site's connections aside first.
+        $aside = '';
+        if (!$stage) {
+            $aside = self::unused_prefix('sr');
+            $names = self::CONNECTION_OPTIONS . " OR option_name = 'sitessaver_settings'";
+            if ($wpdb->query("CREATE TABLE `{$aside}options` AS SELECT option_name, option_value FROM `{$wpdb->options}` WHERE {$names}") === false) {
+                $aside = '';
+            }
+        }
+
         return [
             'init'      => true,
             'offset'    => 0,
@@ -1093,6 +1118,7 @@ final class Database {
             'session'   => [],
             'stage'     => $stage,
             'S'         => $stage ? self::unused_prefix('sr') : '',
+            'C'         => $aside,
             'src'       => $src,
             'final'     => $final,
             'tables'    => [],
@@ -1399,6 +1425,9 @@ final class Database {
 
         $plan = (array) $state['plan'];
         if ($plan !== [] && isset($existing[$plan[0][0]])) {
+            if (isset($existing[$state['S'] . 'options'], $existing[$state['final'] . 'options'])) {
+                self::keep_connections($wpdb, $state['final'] . 'options', $state['S'] . 'options');
+            }
             $renames = [];
             foreach ($plan as [$staged, $final, $aside]) {
                 if ($aside === '') {
@@ -1423,6 +1452,39 @@ final class Database {
     }
 
     /**
+     * Replace the connections in a restored options table ($to) with the ones
+     * this site has now ($from). Backups made before 1.6.7 carry the tokens of
+     * the site they came from. Runs before the switch, and twice is harmless.
+     */
+    private static function keep_connections(\wpdb $wpdb, string $from, string $to): void {
+        $where = self::CONNECTION_OPTIONS;
+        $keep  = $wpdb->get_results("SELECT option_name, option_value FROM `{$from}` WHERE {$where}", ARRAY_A);
+        if (!is_array($keep) || $wpdb->last_error !== '' || $wpdb->query("DELETE FROM `{$to}` WHERE {$where}") === false) {
+            throw new \RuntimeException('Could not carry the cloud connections over: ' . $wpdb->last_error);
+        }
+        foreach ($keep as $row) {
+            $wpdb->query($wpdb->prepare("INSERT INTO `{$to}` (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $row['option_name'], $row['option_value']));
+        }
+
+        // The Drive folder goes with the Drive connection.
+        if (!in_array('sitessaver_gdrive_token', array_column($keep, 'option_name'), true)) {
+            return;
+        }
+        $read = static function (string $table) use ($wpdb): array {
+            $raw = @unserialize((string) $wpdb->get_var("SELECT option_value FROM `{$table}` WHERE option_name = 'sitessaver_settings'"), ['allowed_classes' => false]);
+            return is_array($raw) ? $raw : [];
+        };
+        $mine     = $read($from);
+        $restored = $read($to);
+        if (($mine['gdrive_folder_id'] ?? '') === ($restored['gdrive_folder_id'] ?? '')) {
+            return;
+        }
+        $restored['gdrive_folder_id'] = (string) ($mine['gdrive_folder_id'] ?? '');
+        $wpdb->query("DELETE FROM `{$to}` WHERE option_name = 'sitessaver_settings'");
+        $wpdb->query($wpdb->prepare("INSERT INTO `{$to}` (option_name, option_value, autoload) VALUES ('sitessaver_settings', %s, 'no')", serialize($restored)));
+    }
+
+    /**
      * Undo a switch: the previous tables come back, the restored ones go.
      * Safe to call on a state that never switched (it just cleans up).
      *
@@ -1432,6 +1494,7 @@ final class Database {
         global $wpdb;
 
         if (empty($state['stage'])) {
+            self::drop_prefixed((string) ($state['C'] ?? ''));
             return false;
         }
         if (empty($state['swapped'])) {
@@ -1722,6 +1785,11 @@ final class Database {
             $trimmed = self::rewrite_table_prefix($trimmed, self::$prefix_from, self::$prefix_to);
         }
 
+        // Before the check, so the statement that is checked is the one that runs.
+        if ($do_replace) {
+            $trimmed = self::replace_urls_with_aliases($trimmed, $old_url, $new_url, $old_no_scheme, $new_no_scheme);
+        }
+
         $staging   = !empty($state['stage']);
         $table     = self::check_statement($trimmed, $staging ? (string) $state['S'] : ((string) ($state['final'] ?? '') !== '' ? (string) $state['final'] : (string) $wpdb->prefix));
         $is_create = $table !== null;
@@ -1740,10 +1808,6 @@ final class Database {
         if ($replay) {
             $trimmed = (string) preg_replace('/^(\s*)INSERT\s+INTO\b/i', '${1}INSERT IGNORE INTO', $trimmed, 1);
             $state['replayed'] = (int) ($state['replayed'] ?? 0) + 1;
-        }
-
-        if ($do_replace) {
-            $trimmed = self::replace_urls_with_aliases($trimmed, $old_url, $new_url, $old_no_scheme, $new_no_scheme);
         }
 
         // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Restoring trusted admin-provided SQL dump.
@@ -2037,24 +2101,20 @@ final class Database {
             return $sql;
         }
 
-        // Fast-path: only rewrite statements that actually contain one of
-        // our source patterns. Checking str_contains against each `from`
-        // is cheap compared to the serialize-preserving walker.
-        $hit = false;
+        // Fast path: most statements never mention the old host.
+        $hosts = [];
         foreach ($pairs as $from => $_) {
-            if ($from !== '' && str_contains($sql, $from)) {
-                $hit = true;
-                break;
-            }
+            $hosts[(string) preg_replace('#^(?:https?:)?[\\\\/]*([^\\\\/]+).*$#s', '$1', (string) $from)] = true;
         }
-        if (!$hit) {
+        $hosts = array_map('strval', array_keys($hosts));
+        if (!self::contains_any($sql, $hosts)) {
             return $sql;
         }
 
         // Audit-only: note presence of serialized objects without blocking.
         self::log_serialized_object_markers($sql);
 
-        return self::rewrite_serialized_preserving($sql, $pairs);
+        return self::rewrite_literals($sql, $pairs, $hosts);
     }
 
     /**
@@ -2126,24 +2186,23 @@ final class Database {
         foreach ($old_hosts as $idx => $old_host) {
             $new_host = $new_hosts[$idx] ?? $new_no_scheme;
 
-            // Scheme-explicit plain.
-            $variants['https://' . $old_host] = $new_scheme . '://' . $new_host;
-            $variants['http://'  . $old_host] = $new_scheme . '://' . $new_host;
+            // Plain, and with the slashes escaped once or twice: page builders
+            // store their trees as JSON, sometimes JSON inside JSON.
+            foreach (['/', '\\/', '\\\\\\/'] as $slash) {
+                $old = str_replace('/', $slash, $old_host);
+                $new = str_replace('/', $slash, $new_host);
 
-            // JSON-escaped (`https:\/\/old.com`): page builders store their
-            // trees as JSON inside postmeta; json_encode() escapes forward
-            // slashes by default.
-            $variants['https:\\/\\/' . $old_host] = $new_scheme . ':\\/\\/' . $new_host;
-            $variants['http:\\/\\/'  . $old_host] = $new_scheme . ':\\/\\/' . $new_host;
+                $variants['https:' . $slash . $slash . $old] = $new_scheme . ':' . $slash . $slash . $new;
+                $variants['http:' . $slash . $slash . $old]  = $new_scheme . ':' . $slash . $slash . $new;
 
-            // Protocol-relative (used in CSS/HTML for retina + CDN patterns).
-            $variants['//' . $old_host]     = '//' . $new_host;
-            $variants['\\/\\/' . $old_host] = '\\/\\/' . $new_host;
+                // Protocol-relative (CSS and HTML for retina and CDN patterns).
+                $variants[$slash . $slash . $old] = $slash . $slash . $new;
 
-            // Bare host fallback (relative URLs, dangling hosts, references
-            // in plain prose). Only emit when safe (has dot) and hosts differ.
-            if ($has_dot && $old_host !== $new_host) {
-                $variants[$old_host] = $new_host;
+                // Bare host fallback (relative URLs, dangling hosts, plain
+                // prose). Only when safe (has dot) and the hosts differ.
+                if ($has_dot && $old_host !== $new_host) {
+                    $variants[$old] = $new;
+                }
             }
         }
 
@@ -2155,14 +2214,6 @@ final class Database {
         }
 
         return $variants;
-    }
-
-    /**
-     * Remove leading http:// or https:// from a string, returning the
-     * protocol-relative form. Preserves the rest of the URL byte-for-byte.
-     */
-    private static function strip_scheme_prefix(string $url): string {
-        return (string) preg_replace('#^https?:#i', '', $url);
     }
 
     /**
@@ -2192,110 +2243,113 @@ final class Database {
         }
     }
 
-    /**
-     * Single-pass byte-stream walker that:
-     *   1. Replaces URL occurrences in plain text regions.
-     *   2. For each `s:<N>:"..."` serialized-string token (unescaped form) or
-     *      `s:<N>:\"...\"` (SQL-escaped form), validates
-     *      the declared byte-length, replaces URLs inside the logical payload,
-     *      and recomputes the length prefix ONLY if the payload changed.
-     *
-     * Both forms are handled because a dump written with
-     * mysqli_real_escape_string escapes `"` too, and it must still import
-     * correctly when the site URL changes.
-     */
-    /**
-     * @param array<string,string> $pairs Replacement map built by build_replacement_pairs().
-     */
-    private static function rewrite_serialized_preserving(string $sql, array $pairs): string {
-        $len        = strlen($sql);
-        $out        = '';
-        $i          = 0;
-        $plain_from = 0;
-
-        // Longest-first so more-specific variants (scheme+host) rewrite
-        // before the bare-host pattern could touch the same substring.
-        uksort($pairs, static fn($a, $b): int => strlen($b) <=> strlen($a));
-        $from = array_keys($pairs);
-        $to   = array_values($pairs);
-
-        $replace_in = static function (string $s) use ($from, $to): string {
-            // strtr with an associative array is the canonical multi-pattern
-            // single-pass replacer, the same approach All-in-One WP Migration
-            // uses. It's O(n*m) in worst case but much faster in practice
-            // than looping str_replace().
-            return strtr($s, array_combine($from, $to));
-        };
-
-        while ($i < $len) {
-            // Look for the next `s:` that could start a serialized string token.
-            if ($sql[$i] !== 's' || $i + 3 >= $len || $sql[$i + 1] !== ':') {
-                $i++;
-                continue;
+    /** @param list<string> $needles */
+    private static function contains_any(string $haystack, array $needles): bool {
+        foreach ($needles as $needle) {
+            if (str_contains($haystack, $needle)) {
+                return true;
             }
-
-            // Read digit run after `s:`.
-            $d = $i + 2;
-            while ($d < $len && ctype_digit($sql[$d])) {
-                $d++;
-            }
-            if ($d === $i + 2 || $d + 1 >= $len || $sql[$d] !== ':') {
-                $i++;
-                continue;
-            }
-
-            $declared_len = (int) substr($sql, $i + 2, $d - ($i + 2));
-
-            // Detect token form:
-            //   unescaped:   s:N:"..."
-            //   SQL-escaped: s:N:\"...\"
-            $token = null;
-            if ($sql[$d + 1] === '"') {
-                $token = self::parse_unescaped_sstring($sql, $len, $d + 2, $declared_len);
-            } elseif ($d + 2 < $len && $sql[$d + 1] === '\\' && $sql[$d + 2] === '"') {
-                $token = self::parse_escaped_sstring($sql, $len, $d + 3, $declared_len);
-            }
-
-            if ($token === null) {
-                $i++;
-                continue;
-            }
-
-            // Flush plain region with URL replacement applied.
-            if ($plain_from < $i) {
-                $out .= $replace_in(substr($sql, $plain_from, $i - $plain_from));
-            }
-
-            $content     = $token['content'];
-            $new_content = self::rewrite_string_payload($content, $replace_in);
-
-            if ($new_content === $content) {
-                // Unchanged: emit verbatim bytes (preserves original escape form).
-                $out .= substr($sql, $i, $token['end_pos'] - $i);
-            } else {
-                // Length prefix counts LOGICAL bytes; the emitted payload must
-                // be re-escaped for the surrounding SQL string literal. Getting
-                // this pairing wrong is what corrupted every serialized value
-                // that contained a quote, backslash, or newline.
-                $new_byte_len = strlen($new_content);
-                if ($token['escaped']) {
-                    // The escaped form also escapes the double quotes.
-                    $out .= 's:' . $new_byte_len . ':\\"' . self::escape_sql_value($new_content) . '\\";';
-                } else {
-                    $out .= 's:' . $new_byte_len . ':"' . self::escape_sql_value($new_content) . '";';
-                }
-            }
-
-            $i          = $token['end_pos'];
-            $plain_from = $i;
         }
+        return false;
+    }
 
-        // Trailing plain region.
-        if ($plain_from < $len) {
-            $out .= $replace_in(substr($sql, $plain_from));
+    /**
+     * Replace URLs inside the quoted values of one SQL statement.
+     *
+     * Each value is decoded, rewritten and encoded again on its own, so text
+     * in one column can never pull the next column or the SQL around it into
+     * a replacement, whatever a visitor managed to store there. Everything
+     * outside a value is copied as it is. Quotes, names and comments are read
+     * the same way as in sql_code().
+     *
+     * @param array<string,string> $pairs Map from build_replacement_pairs().
+     * @param list<string>         $hosts Old hosts; a value without one is copied.
+     */
+    private static function rewrite_literals(string $sql, array $pairs, array $hosts): string {
+        $replace_in = static fn(string $s): string => strtr($s, $pairs);
+
+        $n   = strlen($sql);
+        $i   = 0;
+        $out = '';
+        while ($i < $n) {
+            $j    = $i + strcspn($sql, "'\"`/-#", $i);
+            $out .= substr($sql, $i, $j - $i);
+            if ($j >= $n) {
+                break;
+            }
+            $c    = $sql[$j];
+            $next = $j + 1 < $n ? $sql[$j + 1] : '';
+
+            if ($c === "'" || $c === '"') {
+                $k = $j + 1;
+                while (true) {
+                    $k += strcspn($sql, $c . '\\', $k);
+                    if ($k >= $n) {
+                        return $sql; // unterminated: check_statement() refuses it
+                    }
+                    if ($sql[$k] === '\\' || ($k + 1 < $n && $sql[$k + 1] === $c)) {
+                        $k += 2;
+                        continue;
+                    }
+                    break;
+                }
+                $raw = substr($sql, $j + 1, $k - $j - 1);
+                if (self::contains_any($raw, $hosts)) {
+                    $value = self::decode_sql_value($raw, $c);
+                    $new   = self::rewrite_serialized_preserving_inner($value, $replace_in, 0);
+                    if ($new !== $value) {
+                        $raw = self::escape_sql_value($new);
+                        if ($c === '"') {
+                            $raw = str_replace('"', '\\"', $raw);
+                        }
+                    }
+                }
+                $out .= $c . $raw . $c;
+                $i    = $k + 1;
+                continue;
+            }
+
+            // Names and comments: copied whole, a quote in them opens nothing.
+            // The body of a version comment is SQL, so only its opener is.
+            $end = $j + 1;
+            if ($c === '`') {
+                $e   = strpos($sql, '`', $j + 1);
+                $end = $e === false ? $n : $e + 1;
+            } elseif ($c === '/' && $next === '*' && !preg_match('/\G\/\*M?!/', $sql, $m, 0, $j)) {
+                $e   = strpos($sql, '*/', $j + 2);
+                $end = $e === false ? $n : $e + 2;
+            } elseif ($c === '#' || ($c === '-' && $next === '-' && ($j + 2 >= $n || ctype_space($sql[$j + 2]) || ord($sql[$j + 2]) < 32))) {
+                $e   = strpos($sql, "\n", $j);
+                $end = $e === false ? $n : $e + 1;
+            }
+            $out .= substr($sql, $j, $end - $j);
+            $i    = $end;
         }
 
         return $out;
+    }
+
+    /**
+     * The value MySQL reads from the inside of a quoted literal. Handles the
+     * escapes of our own dumps and of mysqldump (which also escapes `"`).
+     */
+    private static function decode_sql_value(string $raw, string $quote): string {
+        return (string) preg_replace_callback(
+            '/\\\\(.)|' . $quote . $quote . '/s',
+            static fn(array $m): string => match ($m[1] ?? '') {
+                ''      => $quote,
+                '0'     => "\0",
+                'n'     => "\n",
+                'r'     => "\r",
+                't'     => "\t",
+                'b'     => "\x08",
+                'Z'     => "\x1a",
+                '%'     => '\\%',
+                '_'     => '\\_',
+                default => $m[1],
+            },
+            $raw
+        );
     }
 
     /**
@@ -2347,8 +2401,9 @@ final class Database {
     }
 
     /**
-     * Inner recursion entry point: same walker, applied to an already-decoded
-     * serialized payload (no SQL escaping involved at this level).
+     * Replace URLs in one decoded value. A serialized string (`s:N:"..."`)
+     * gets its byte length recomputed when its text changed; the rest is
+     * replaced as plain text.
      *
      * @param callable(string):string $replace_in
      */
@@ -2358,11 +2413,7 @@ final class Database {
         $i          = 0;
         $plain_from = 0;
 
-        while ($i < $len) {
-            if ($payload[$i] !== 's' || $i + 3 >= $len || $payload[$i + 1] !== ':') {
-                $i++;
-                continue;
-            }
+        while (($i = strpos($payload, 's:', $i)) !== false && $i + 3 < $len) {
 
             $d = $i + 2;
             while ($d < $len && ctype_digit($payload[$d])) {
@@ -2410,122 +2461,6 @@ final class Database {
         }
 
         return $out;
-    }
-
-    /**
-     * Parse an unescaped `s:N:"..."` serialized-string token at the given offset.
-     *
-     * `N` counts *logical* bytes (what PHP's unserialize() sees),
-     * but the token lives inside a SQL string literal where the exporter has
-     * escaped backslash, NUL, newline, CR, ^Z and apostrophe. So a value like
-     *     https://old.com/a\b        (19 logical bytes)
-     * is written to the dump as
-     *     s:19:"https://old.com/a\\b"   (20 literal bytes)
-     * Slicing 19 raw bytes lands mid-token, the parse fails, and the walker
-     * falls back to plain-text replacement, which changes the payload length
-     * WITHOUT updating the `s:19:` prefix. unserialize() then rejects the whole
-     * row, which is why page-builder / widget settings came back empty after a
-     * migration whenever a value happened to contain a quote, a backslash, or a
-     * newline. We therefore decode escapes while counting logical bytes.
-     *
-     * `raw` carries the original (still-escaped) bytes so an unchanged token
-     * can be re-emitted verbatim.
-     *
-     * @return array{content:string,end_pos:int,escaped:bool,raw:string}|null
-     */
-    private static function parse_unescaped_sstring(string $sql, int $len, int $content_start, int $declared_len): ?array {
-        $pos     = $content_start;
-        $content = '';
-        $count   = 0;
-
-        while ($pos < $len && $count < $declared_len) {
-            if ($sql[$pos] === '\\' && $pos + 1 < $len) {
-                $content .= self::decode_sql_escape($sql[$pos + 1]);
-                $pos     += 2;
-            } else {
-                $content .= $sql[$pos];
-                $pos++;
-            }
-            $count++;
-        }
-
-        if ($count !== $declared_len) {
-            return null;
-        }
-        if ($pos + 1 >= $len || $sql[$pos] !== '"' || $sql[$pos + 1] !== ';') {
-            return null;
-        }
-
-        return [
-            'content' => $content,
-            'end_pos' => $pos + 2,
-            'escaped' => false,
-            'raw'     => substr($sql, $content_start, $pos - $content_start),
-        ];
-    }
-
-    /**
-     * Translate one byte following a backslash in a SQL string literal back to
-     * the byte it represents. Mirrors escape_sql_value().
-     */
-    private static function decode_sql_escape(string $next): string {
-        return match ($next) {
-            '0'     => "\0",
-            'n'     => "\n",
-            'r'     => "\r",
-            'Z'     => "\x1a",
-            default => $next,
-        };
-    }
-
-    /**
-     * Parse a SQL-escaped `s:N:\"...\"` serialized-string token.
-     *
-     * Decodes backslash escapes while counting logical (unescaped) bytes to
-     * find the closing `\";`. Returns the decoded content so URL replacement
-     * operates on the same byte sequence the length prefix refers to.
-     *
-     * @return array{content:string,end_pos:int,escaped:bool}|null
-     */
-    private static function parse_escaped_sstring(string $sql, int $len, int $content_start, int $declared_len): ?array {
-        $pos     = $content_start;
-        $content = '';
-        $count   = 0;
-
-        while ($pos < $len && $count < $declared_len) {
-            if ($sql[$pos] === '\\' && $pos + 1 < $len) {
-                $next = $sql[$pos + 1];
-                switch ($next) {
-                    case '0':  $content .= "\0";    break;
-                    case 'n':  $content .= "\n";    break;
-                    case 'r':  $content .= "\r";    break;
-                    case 'Z':  $content .= "\x1a";  break;
-                    case '\\': $content .= '\\';    break;
-                    case "'":  $content .= "'";     break;
-                    case '"':  $content .= '"';     break;
-                    default:   $content .= $next;
-                }
-                $pos += 2;
-            } else {
-                $content .= $sql[$pos];
-                $pos++;
-            }
-            $count++;
-        }
-
-        if ($count !== $declared_len) {
-            return null;
-        }
-        // Expect closing `\";`
-        if ($pos + 2 >= $len || $sql[$pos] !== '\\' || $sql[$pos + 1] !== '"' || $sql[$pos + 2] !== ';') {
-            return null;
-        }
-
-        return [
-            'content' => $content,
-            'end_pos' => $pos + 3,
-            'escaped' => true,
-        ];
     }
 
     /**

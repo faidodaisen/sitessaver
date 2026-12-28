@@ -2,9 +2,9 @@
 Contributors: fidodesign
 Tags: backup, restore, migration, google drive, schedule
 Requires at least: 6.0
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.6.6
+Stable tag: 1.6.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -106,9 +106,9 @@ Used to store backups in your own Google Drive and to restore from it. It is onl
 
 Google requires a registered app with a client secret for Drive access. A secret cannot be kept private inside a plugin anyone can download, so the sign-in exchange runs through a small relay run by the plugin author at `api.sitessaver.com`. Your backups and your site content never go through it.
 
-* When you click Connect Google Drive: your browser is sent to the relay with the address of your SitesSaver Settings page (so you can be sent back) and a single-use random value used to verify the response.
+* When you click Connect Google Drive: your browser is sent to the relay with the address of your SitesSaver Settings page (so you can be sent back) and single-use random values used to verify the response. The relay shows which site is asking, then sends you to Google. When you return, your server swaps a short-lived code for your Google refresh token at the relay.
 * Once right after you connect (to get the first access token, which is then used to create the backup folder in your Drive), and whenever an access token expires (during Drive uploads, downloads and listings): your server sends your Google refresh token to the relay and gets back a short-lived access token.
-* When you click Disconnect, or delete the plugin while Drive is connected: your server sends your refresh token to the relay so the access can be revoked at Google.
+* When you click Disconnect, or delete the plugin: nothing is sent. The connection is deleted from this site only, because Google can only end access for all your sites at once. To do that, remove SitesSaver at https://myaccount.google.com/permissions.
 * SitesSaver Terms of Use: https://sitessaver.com/terms.html
 * SitesSaver Privacy Policy: https://sitessaver.com/privacy.html
 
@@ -125,6 +125,15 @@ The Help page has an optional Donate link to PayPal (https://www.paypal.com/ncp/
 * Remix Icon 3.5.0 (icon font, a subset with only the icons the plugin uses: `assets/fonts/remixicon.woff2`, `assets/css/icons.css`). Copyright Remix Design. License: Apache License 2.0, see `assets/fonts/remixicon-LICENSE.txt`. Source: https://remixicon.com/
 
 == Changelog ==
+
+= 1.6.7 =
+* Fixed: disconnecting Google Drive on one site, or deleting the plugin there, no longer stops Drive backups on your other sites that use the same Google account.
+* Fixed: when Google stops accepting a connection, SitesSaver says so on its screens and in the email report, and you can connect again with one click.
+* Fixed: moving from https to http, to an address with a port or out of a subfolder now also updates links stored by page builders such as Elementor.
+* Security: backups no longer contain the Google Drive connection or the key of the schedule URL. A restore keeps the connection of the site it runs on. After moving to a new server, connect Google Drive once.
+* Security: connecting Google Drive no longer puts the Google token in a web address.
+* Security: a restore changes site addresses inside each stored value on its own, and checks every database statement after that change.
+* Tested with WordPress 7.2.
 
 = 1.6.6 =
 * Changed: updates now come from the WordPress.org plugin directory. The GitHub updater and its Settings section are removed. Sites on an earlier GitHub build move over with this update.
@@ -196,6 +205,9 @@ The Help page has an optional Donate link to PayPal (https://www.paypal.com/ncp/
 * Warning when the backup folder is reachable from the web.
 
 == Upgrade Notice ==
+
+= 1.6.7 =
+Security and Google Drive fixes. Existing Drive connections and schedules keep working. Recommended for all users.
 
 = 1.6.6 =
 Updates now come from WordPress.org. Recommended for sites that installed SitesSaver from GitHub.

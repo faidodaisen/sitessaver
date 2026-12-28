@@ -28,6 +28,7 @@ final class Admin {
         // Storage OAuth return: store the token, then drop it from the URL.
         add_action('admin_init', [$this, 'handle_remote_callback'], 2);
         add_action('admin_notices', [$this, 'render_restore_finalisation_notice']);
+        add_action('admin_notices', [$this, 'render_reconnect_notice']);
 
         // Server-side logout for the post-restore hand-off. Both hooks: the
         // session may or may not still be valid after the restore.
@@ -119,10 +120,10 @@ final class Admin {
     }
 
     /**
-     * The relay sends the browser back to Settings with the refresh token in
-     * the query string. Handle it here, before any output, and redirect to a
-     * clean Settings URL so the token does not stay in the address bar or
-     * browser history. The one-time `state` check is in handle_callback().
+     * The relay sends the browser back to Settings with a sign-in code (Drive)
+     * or a token (add-ons) in the query string. Handle it here, before any
+     * output, and redirect to a clean Settings URL so it does not stay in the
+     * address bar or browser history. The one-time `state` check is in handle_callback().
      */
     public function handle_remote_callback(): void {
         // An OAuth return cannot carry a nonce; the single-use state value
@@ -133,7 +134,7 @@ final class Admin {
         }
 
         $callback = null;
-        if (isset($_GET['sitessaver_gdrive_token'])) {
+        if (isset($_GET['sitessaver_gdrive_code'])) {
             $callback = [GDrive::class, 'handle_callback'];
         } else {
             foreach (Destinations::extra() as $dest) {
@@ -242,6 +243,23 @@ final class Admin {
 
         echo '<div class="notice notice-warning is-dismissible"><p><strong>SitesSaver:</strong> ' .
             esc_html($clicks) . '</p></div>';
+    }
+
+    /**
+     * Drive refused the connection, so scheduled backups no longer reach it.
+     * Only on SitesSaver's own screens; Settings says it in the Drive card.
+     */
+    public function render_reconnect_notice(): void {
+        $screen = function_exists('get_current_screen') ? get_current_screen() : null;
+        $id     = $screen !== null ? (string) $screen->id : '';
+        if (!str_contains($id, 'sitessaver') || str_contains($id, 'sitessaver-settings')
+            || !sitessaver_current_user_can() || !GDrive::needs_reconnect()) {
+            return;
+        }
+        echo '<div class="notice notice-error is-dismissible"><p><strong>SitesSaver:</strong> ' .
+            esc_html__('Backups are not reaching Google Drive because Google no longer accepts the connection.', 'sitessaver') .
+            ' <a href="' . esc_url(admin_url('admin.php?page=sitessaver-settings')) . '">' .
+            esc_html__('Connect Google Drive again', 'sitessaver') . '</a></p></div>';
     }
 
     public function register_menu(): void {

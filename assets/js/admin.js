@@ -2056,7 +2056,7 @@
         sitessaverNotify.confirm({
             tone: 'warning',
             title: 'Disconnect Google Drive?',
-            message: 'SitesSaver will stop uploading backups to Drive. Backups already stored there are not deleted, and you can reconnect at any time.',
+            message: 'This site will stop uploading backups to Drive. Other sites and the backups already in Drive are not affected. To remove SitesSaver from your Google account completely, open myaccount.google.com/permissions.',
             confirmText: 'Disconnect',
             cancelText: 'Stay connected',
             onConfirm: function () {
