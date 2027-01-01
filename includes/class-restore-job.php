@@ -732,10 +732,7 @@ final class Restore_Job {
 
         $action = isset($_REQUEST['action']) && is_string($_REQUEST['action']) ? sanitize_key(wp_unslash($_REQUEST['action'])) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only compared; the handlers check the job's own token.
         if (wp_doing_ajax() && in_array($action, ['sitessaver_restore_status', 'sitessaver_restore_run', 'sitessaver_restore_worker'], true)) {
-            // The restored theme can be half written too. These requests do
-            // not need one: point WordPress at a folder without functions.php.
-            add_filter('template_directory', [self::class, 'dir'], PHP_INT_MAX);
-            add_filter('stylesheet_directory', [self::class, 'dir'], PHP_INT_MAX);
+            self::skip_theme();
             return;
         }
 
@@ -751,11 +748,24 @@ final class Restore_Job {
             exit;
         }
         if (!is_admin()) {
-            nocache_headers();
-            header('Retry-After: 30');
-            header('Refresh: ' . ($released ? 1 : 15));
-            wp_die(esc_html__('This site is being restored from a backup. Please try again in a moment.', 'sitessaver'), esc_html__('Restore in progress', 'sitessaver'), ['response' => 503]);
+            self::skip_theme();
+            // On init, because translations cannot be loaded earlier.
+            add_action('init', static function () use ($released): void {
+                nocache_headers();
+                header('Retry-After: 30');
+                header('Refresh: ' . ($released ? 1 : 15));
+                wp_die(esc_html__('This site is being restored from a backup. Please try again in a moment.', 'sitessaver'), esc_html__('Restore in progress', 'sitessaver'), ['response' => 503]);
+            }, PHP_INT_MIN);
         }
+    }
+
+    /**
+     * The restored theme can be half written too. Requests that do not need
+     * one are pointed at a folder without a functions.php.
+     */
+    private static function skip_theme(): void {
+        add_filter('template_directory', [self::class, 'dir'], PHP_INT_MAX);
+        add_filter('stylesheet_directory', [self::class, 'dir'], PHP_INT_MAX);
     }
 
     /** Network-active plugins load on every site without being on its own list. */
