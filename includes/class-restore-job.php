@@ -697,7 +697,7 @@ final class Restore_Job {
         }
         $table = str_replace('`', '', $table);
         $read  = static function (string $name) use ($wpdb, $table) {
-            $raw = $wpdb->get_var($wpdb->prepare("SELECT option_value FROM `{$table}` WHERE option_name = %s", $name)); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Own options table name, backticks removed.
+            $raw = $wpdb->get_var($wpdb->prepare("SELECT option_value FROM `{$table}` WHERE option_name = %s", $name)); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Own options table, backticks removed; identifiers cannot be bound with prepare() before WP 6.2.
             return $raw === null ? null : @unserialize((string) $raw, ['allowed_classes' => false]);
         };
         $held = $read(self::HELD);
@@ -710,9 +710,13 @@ final class Restore_Job {
             'active_plugins' => self::network_active() ? [] : [plugin_basename(SITESSAVER_FILE)],
         ];
         foreach ($rows as $name => $value) {
-            $wpdb->query($wpdb->prepare("DELETE FROM `{$table}` WHERE option_name = %s", $name)); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- As above.
-            if ($wpdb->query($wpdb->prepare("INSERT INTO `{$table}` (option_name, option_value, autoload) VALUES (%s, %s, 'yes')", $name, serialize($value))) === false) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- As above.
-                throw new \RuntimeException('Could not put the plugin list aside: ' . $wpdb->last_error);
+            // Not update_option(): this is the staged table, not the live one.
+            // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- As above.
+            $wpdb->delete($table, ['option_name' => $name]);
+            $saved = $wpdb->insert($table, ['option_name' => $name, 'option_value' => serialize($value), 'autoload' => 'yes']);
+            // phpcs:enable
+            if ($saved === false) {
+                throw new \RuntimeException('Could not put the plugin list aside: ' . esc_html($wpdb->last_error));
             }
         }
     }
