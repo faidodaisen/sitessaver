@@ -67,6 +67,15 @@ final class Restore_Job {
 
     private static bool $hooks_added = false;
 
+    /**
+     * The restored site's own plugin list while a restore still writes files:
+     * ['job' => id, 'plugins' => list]. See hold_plugins().
+     */
+    private const HELD = 'sitessaver_held_plugins';
+
+    /** A finished restore the browser never asked about is let go after this long. */
+    private const UNSEEN_SECONDS = 60;
+
     // ------------------------------------------------------------------
     // Storage
     // ------------------------------------------------------------------
@@ -662,20 +671,146 @@ final class Restore_Job {
         }
         self::$hooks_added = true;
         add_action('sitessaver_heartbeat', [self::class, 'heartbeat']);
+        add_action('sitessaver_before_database_switch', [self::class, 'hold_plugins']);
         add_action('sitessaver_database_restored', [self::class, 'keep_plugin_active']);
     }
 
     /**
-     * After the database swap, `active_plugins` is the BACKUP's list, which
-     * may name SitesSaver under a different folder (or not at all). The
-     * browser's status poll goes through admin-ajax and needs this plugin
-     * loaded to get an answer, so make sure the running copy is active.
-     * Deferred finalisation sets the backup's own list afterwards.
+     * Keep the restored site's plugins switched off until its files are in.
+     *
+     * The restored database names the BACKUP's plugins as active, while
+     * their files are still missing, half written, or made for another PHP
+     * version. Every request loads active plugins first, so one of them
+     * failing would answer the status poll AND the next slice with a 500:
+     * the restore could neither continue nor be rolled back. So the list is
+     * put aside and only SitesSaver stays active. release_plugins() puts it
+     * back when the restore has ended.
+     *
+     * Runs on the staged options table just before the switch, so there is
+     * no moment in which the full list is live. Twice is harmless.
+     */
+    public static function hold_plugins(string $table): void {
+        global $wpdb;
+
+        if (self::$current === null || !defined('SITESSAVER_FILE')) {
+            return;
+        }
+        $basename = plugin_basename(SITESSAVER_FILE);
+        if (is_multisite() && isset(((array) get_site_option('active_sitewide_plugins', []))[$basename])) {
+            return;
+        }
+        $table = str_replace('`', '', $table);
+        $read  = static function (string $name) use ($wpdb, $table) {
+            $raw = $wpdb->get_var($wpdb->prepare("SELECT option_value FROM `{$table}` WHERE option_name = %s", $name)); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Own options table name, backticks removed.
+            return $raw === null ? null : @unserialize((string) $raw, ['allowed_classes' => false]);
+        };
+        $held = $read(self::HELD);
+        if (is_array($held) && ($held['job'] ?? '') === self::$current) {
+            return;
+        }
+        $plugins = $read('active_plugins');
+        $rows    = [
+            self::HELD       => ['job' => self::$current, 'plugins' => is_array($plugins) ? array_values($plugins) : []],
+            'active_plugins' => [$basename],
+        ];
+        foreach ($rows as $name => $value) {
+            $wpdb->query($wpdb->prepare("DELETE FROM `{$table}` WHERE option_name = %s", $name)); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- As above.
+            if ($wpdb->query($wpdb->prepare("INSERT INTO `{$table}` (option_name, option_value, autoload) VALUES (%s, %s, 'yes')", $name, serialize($value))) === false) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- As above.
+                throw new \RuntimeException('Could not put the plugin list aside: ' . $wpdb->last_error);
+            }
+        }
+    }
+
+    /**
+     * Runs on every request, before the theme loads. Costs nothing unless
+     * SitesSaver is the only active plugin.
+     */
+    public static function guard(): void {
+        if (count((array) get_option('active_plugins', [])) > 1) {
+            return;
+        }
+        $held = get_option(self::HELD);
+        if (!is_array($held)) {
+            return;
+        }
+
+        $action = isset($_REQUEST['action']) && is_string($_REQUEST['action']) ? sanitize_key(wp_unslash($_REQUEST['action'])) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only compared; the handlers check the job's own token.
+        if (wp_doing_ajax() && in_array($action, ['sitessaver_restore_status', 'sitessaver_restore_run', 'sitessaver_restore_worker'], true)) {
+            // The restored theme can be half written too. These requests do
+            // not need one: point WordPress at a folder without functions.php.
+            add_filter('template_directory', [self::class, 'dir'], PHP_INT_MAX);
+            add_filter('stylesheet_directory', [self::class, 'dir'], PHP_INT_MAX);
+            return;
+        }
+
+        $released = self::ended((string) ($held['job'] ?? '')) && self::release_plugins($held);
+
+        // This request started without the site's plugins. Cron would drop
+        // their events, and a visitor would see pages without what a
+        // membership or security plugin normally hides.
+        if (defined('WP_CLI') && WP_CLI) {
+            return;
+        }
+        if (wp_doing_cron()) {
+            exit;
+        }
+        if (!is_admin()) {
+            nocache_headers();
+            header('Retry-After: 30');
+            header('Refresh: ' . ($released ? 1 : 15));
+            wp_die(esc_html__('This site is being restored from a backup. Please try again in a moment.', 'sitessaver'), esc_html__('Restore in progress', 'sitessaver'), ['response' => 503]);
+        }
+    }
+
+    /** Is the restore that put the plugins aside over, and has the browser heard? */
+    private static function ended(string $id): bool {
+        $job = self::get($id);
+        if ($job === null) {
+            return true;
+        }
+        $silent = time() - (int) ($job['updated'] ?? 0);
+        if (in_array($job['status'] ?? '', ['completed', 'failed'], true)) {
+            return !empty($job['seen']) || $silent > self::UNSEEN_SECONDS;
+        }
+        return $silent > self::STALL_SECONDS && !self::is_busy($id);
+    }
+
+    /** @param array<string, mixed> $held */
+    private static function release_plugins(array $held): bool {
+        $plugins = array_values(array_filter((array) ($held['plugins'] ?? []), 'is_string'));
+        // SitesSaver stays on the list so the restore can be finalised.
+        $basename = plugin_basename(SITESSAVER_FILE);
+        if (!in_array($basename, $plugins, true)) {
+            $plugins[] = $basename;
+        }
+        update_option('active_plugins', $plugins);
+        return delete_option(self::HELD);
+    }
+
+    /** The backup's own list is being set now; a leftover must not return later. */
+    public static function forget_held(): void {
+        delete_option(self::HELD);
+    }
+
+    /** The browser has the outcome: the plugins may come back. */
+    public static function mark_seen(string $id): void {
+        self::update($id, static function (array $j): array {
+            $j['seen'] = true;
+            return $j;
+        });
+    }
+
+    /**
+     * After the database swap, `active_plugins` must name the running copy,
+     * or the status poll gets no answer. hold_plugins() has done that
+     * already, except when the restore wrote straight into the live tables.
      */
     public static function keep_plugin_active(): void {
         if (self::$current === null || !defined('SITESSAVER_FILE')) {
             return;
         }
+        global $wpdb;
+        self::hold_plugins($wpdb->options);
         $basename = plugin_basename(SITESSAVER_FILE);
         if (is_multisite()) {
             $network = (array) get_site_option('active_sitewide_plugins', []);

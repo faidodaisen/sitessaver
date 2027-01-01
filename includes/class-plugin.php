@@ -32,6 +32,9 @@ final class Plugin {
     }
 
     public function init(): void {
+        // First: while a restore is still writing files this may end the request.
+        Restore_Job::guard();
+
         // Admin pages & assets, only needed in admin requests.
         if (is_admin()) {
             Admin::instance()->init();

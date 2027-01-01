@@ -1524,8 +1524,8 @@
     function followRestore(job, $form, onSuccessExtra) {
         var inlineStarted = false;
         var misses        = 0;
+        var lastAnswer    = Date.now();
         var finished      = false;
-        var poll;
 
         // The restore runs in slices. When background requests do not
         // survive on this host, this tab asks for one slice after another;
@@ -1563,7 +1563,13 @@
 
         function finish() {
             finished = true;
-            clearInterval(poll);
+        }
+
+        // One question at a time: the next one waits for this one's answer.
+        // On a busy server, piled-up polls would take the PHP workers the
+        // restore itself needs.
+        function next() {
+            if (!finished) setTimeout(tick, 2000);
         }
 
         function tick() {
@@ -1576,8 +1582,9 @@
                 data: { action: 'sitessaver_restore_status', job: job.job, token: job.token },
                 success: function (res) {
                     if (finished) return;
-                    if (!res || !res.success) { miss(); return; }
+                    if (!res || !res.success) { miss({ status: 200, responseText: JSON.stringify(res) }, ''); return; }
                     misses = 0;
+                    lastAnswer = Date.now();
                     var s = res.data;
 
                     if ((s.status === 'queued' && s.not_started) || s.drive) runInline();
@@ -1602,22 +1609,25 @@
                         showError($form, normalizeError(s.error, 'restore_failed'), 'restore');
                     }
                 },
-                error: function () { miss(); }
+                error: function (xhr, status) { miss(xhr, status); },
+                complete: next
             });
         }
 
         // The site is mid-swap; a handful of failed polls is normal. Only
-        // give up after ~3 minutes without a single answer.
-        function miss() {
+        // give up after 3 minutes without a single answer, and say what the
+        // server answered last.
+        function miss(xhr, status) {
             misses++;
-            if (misses >= 90) {
-                finish();
-                sitessaverModal.close();
-                showError($form, errorFor('server_timeout', 'Restore status unreachable for ' + misses + ' polls (job ' + job.job + ')'), 'restore_poll');
-            }
+            var silent = Math.round((Date.now() - lastAnswer) / 1000);
+            if (finished || misses < 5 || silent < 180) return;
+            finish();
+            sitessaverModal.close();
+            var last = errorFromXhr(xhr, status);
+            var code = last.code === 'request_blocked' || last.code === 'connection_lost' ? last.code : 'restore_unreachable';
+            showError($form, errorFor(code, 'No usable answer for ' + silent + ' seconds, ' + misses + ' polls (job ' + job.job + '). Last answer: ' + last.detail), 'restore_poll');
         }
 
-        poll = setInterval(tick, 2000);
         tick();
     }
 

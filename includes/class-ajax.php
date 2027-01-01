@@ -1605,7 +1605,11 @@ final class Ajax {
             wp_send_json_error(['message' => 'Unknown restore job.'], 404);
         }
 
-        wp_send_json_success(Restore_Job::public_view($job));
+        $view = Restore_Job::public_view($job);
+        if (in_array($view['status'], ['completed', 'failed'], true) && empty($job['seen'])) {
+            Restore_Job::mark_seen($id);
+        }
+        wp_send_json_success($view);
     }
 
     /**

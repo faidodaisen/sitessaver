@@ -141,6 +141,11 @@ final class Errors {
                 'message' => __('Your server stopped the restore before it finished, so the site may be only partly restored.', 'sitessaver'),
                 'hint'    => __('Your backup file is still safe. Run the restore again from the Backups page. It starts over cleanly. If it stops again, ask your host to allow longer-running background tasks. On hosts with Imunify360, its Proactive Defense can end the request without a message: set it to "Log only" while you restore.', 'sitessaver'),
             ],
+            'restore_unreachable' => [
+                'title'   => __('Your site stopped answering during the restore', 'sitessaver'),
+                'message' => __('SitesSaver asked how the restore was going and your site did not give a usable answer for several minutes. The restore may be finished, still running or stopped partway.', 'sitessaver'),
+                'hint'    => __('Your backup file is still safe. Open your site in a new tab. If it shows a critical error, look at the PHP error log of the site: it names the plugin, theme or server limit behind it. The last answer SitesSaver got is under Technical details.', 'sitessaver'),
+            ],
             'restore_failed_early' => [
                 'title'   => __('The restore could not start', 'sitessaver'),
                 'message' => __('Something went wrong while preparing the backup.', 'sitessaver') . ' ' . $nothing_changed,

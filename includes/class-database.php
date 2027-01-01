@@ -1427,6 +1427,7 @@ final class Database {
         if ($plan !== [] && isset($existing[$plan[0][0]])) {
             if (isset($existing[$state['S'] . 'options'], $existing[$state['final'] . 'options'])) {
                 self::keep_connections($wpdb, $state['final'] . 'options', $state['S'] . 'options');
+                do_action('sitessaver_before_database_switch', $state['S'] . 'options');
             }
             $renames = [];
             foreach ($plan as [$staged, $final, $aside]) {

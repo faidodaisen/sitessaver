@@ -1433,6 +1433,7 @@ final class Import {
         }
         delete_option('sitessaver_pending_finalize');
         delete_transient('sitessaver_finalize_token');
+        Restore_Job::forget_held();
 
         if (!empty($pending['active_plugins']) && is_array($pending['active_plugins'])) {
             // Puts back the backup's own active-plugin list, part of the
@@ -1457,7 +1458,8 @@ final class Import {
             }
         }
 
-        wp_cache_flush();
+        // The restore ran without the site's cache plugins; they are loaded now.
+        self::flush_builder_caches();
 
         // Counter starts at 2 (user must save Permalinks twice). Admin
         // decrements it on each ?settings-updated=true round-trip. When it
