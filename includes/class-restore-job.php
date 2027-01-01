@@ -711,10 +711,8 @@ final class Restore_Job {
         ];
         foreach ($rows as $name => $value) {
             // Not update_option(): this is the staged table, not the live one.
-            // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- As above.
-            $wpdb->delete($table, ['option_name' => $name]);
-            $saved = $wpdb->insert($table, ['option_name' => $name, 'option_value' => serialize($value), 'autoload' => 'yes']);
-            // phpcs:enable
+            $wpdb->delete($table, ['option_name' => $name]); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- As above.
+            $saved = $wpdb->insert($table, ['option_name' => $name, 'option_value' => serialize($value), 'autoload' => 'yes']); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- As above.
             if ($saved === false) {
                 throw new \RuntimeException('Could not put the plugin list aside: ' . esc_html($wpdb->last_error));
             }
