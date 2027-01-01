@@ -4,7 +4,7 @@ Tags: backup, restore, migration, google drive, schedule
 Requires at least: 6.0
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.6.7
+Stable tag: 1.6.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -126,6 +126,12 @@ The Help page has an optional Donate link to PayPal (https://www.paypal.com/ncp/
 
 == Changelog ==
 
+= 1.6.8 =
+* Fixed: a restore could stop at "Restoring files" when a plugin or theme in the backup does not run on the new server, or was only half written at that moment. The plugins and theme of the backup now stay off until every file is in place, then they are switched on again.
+* Changed: while a restore writes files, visitors and the login page see a short "This site is being restored" page (HTTP 503). On multisite only the site being restored shows it.
+* Changed: the restore screen asks for progress one request at a time, which leaves more of a busy server to the restore itself.
+* Changed: when a site stops answering during a restore, the message shows the last answer of the server, for example HTTP 500.
+
 = 1.6.7 =
 * Fixed: disconnecting Google Drive on one site, or deleting the plugin there, no longer stops Drive backups on your other sites that use the same Google account.
 * Fixed: when Google stops accepting a connection, SitesSaver says so on its screens and in the email report, and you can connect again with one click.
@@ -205,6 +211,9 @@ The Help page has an optional Donate link to PayPal (https://www.paypal.com/ncp/
 * Warning when the backup folder is reachable from the web.
 
 == Upgrade Notice ==
+
+= 1.6.8 =
+Fixes restores that stopped at "Restoring files" because of a plugin or theme in the backup. Recommended before you restore or move a site.
 
 = 1.6.7 =
 Security and Google Drive fixes. Existing Drive connections and schedules keep working. Recommended for all users.

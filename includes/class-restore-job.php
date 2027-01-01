@@ -695,10 +695,6 @@ final class Restore_Job {
         if (self::$current === null || !defined('SITESSAVER_FILE')) {
             return;
         }
-        $basename = plugin_basename(SITESSAVER_FILE);
-        if (is_multisite() && isset(((array) get_site_option('active_sitewide_plugins', []))[$basename])) {
-            return;
-        }
         $table = str_replace('`', '', $table);
         $read  = static function (string $name) use ($wpdb, $table) {
             $raw = $wpdb->get_var($wpdb->prepare("SELECT option_value FROM `{$table}` WHERE option_name = %s", $name)); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Own options table name, backticks removed.
@@ -711,7 +707,7 @@ final class Restore_Job {
         $plugins = $read('active_plugins');
         $rows    = [
             self::HELD       => ['job' => self::$current, 'plugins' => is_array($plugins) ? array_values($plugins) : []],
-            'active_plugins' => [$basename],
+            'active_plugins' => self::network_active() ? [] : [plugin_basename(SITESSAVER_FILE)],
         ];
         foreach ($rows as $name => $value) {
             $wpdb->query($wpdb->prepare("DELETE FROM `{$table}` WHERE option_name = %s", $name)); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- As above.
@@ -762,6 +758,11 @@ final class Restore_Job {
         }
     }
 
+    /** Network-active plugins load on every site without being on its own list. */
+    private static function network_active(): bool {
+        return is_multisite() && isset(((array) get_site_option('active_sitewide_plugins', []))[plugin_basename(SITESSAVER_FILE)]);
+    }
+
     /** Is the restore that put the plugins aside over, and has the browser heard? */
     private static function ended(string $id): bool {
         $job = self::get($id);
@@ -780,7 +781,7 @@ final class Restore_Job {
         $plugins = array_values(array_filter((array) ($held['plugins'] ?? []), 'is_string'));
         // SitesSaver stays on the list so the restore can be finalised.
         $basename = plugin_basename(SITESSAVER_FILE);
-        if (!in_array($basename, $plugins, true)) {
+        if (!in_array($basename, $plugins, true) && !self::network_active()) {
             $plugins[] = $basename;
         }
         update_option('active_plugins', $plugins);
@@ -811,15 +812,13 @@ final class Restore_Job {
         }
         global $wpdb;
         self::hold_plugins($wpdb->options);
-        $basename = plugin_basename(SITESSAVER_FILE);
-        if (is_multisite()) {
-            $network = (array) get_site_option('active_sitewide_plugins', []);
-            if (isset($network[$basename])) {
-                return;
-            }
-        }
         wp_cache_delete('alloptions', 'options');
+        wp_cache_delete('notoptions', 'options');
         wp_cache_delete('active_plugins', 'options');
+        if (self::network_active()) {
+            return;
+        }
+        $basename = plugin_basename(SITESSAVER_FILE);
         $active = (array) get_option('active_plugins', []);
         if (!in_array($basename, $active, true)) {
             // The list is the backup's own; SitesSaver stays on it so the

@@ -4,6 +4,22 @@ All notable changes to **SitesSaver** will be documented in this file. The forma
 
 ---
 
+## [1.6.8] - 2027-01-02
+
+### Fixed: a restore that stopped at "Restoring files"
+
+- A plugin or theme in the backup that does not run on the new server, or was only half written at that moment, could make every request fail. The restore could then neither continue nor be undone, and the screen said the server took too long to answer.
+- The plugins and theme of the backup now stay off until every file is in place, then the plugins are switched on again. This also covers multisite, network-active or not.
+
+### Changed: a notice for visitors during a restore
+
+- While a restore writes files, visitors and the login page see "This site is being restored from a backup" (HTTP 503). Security and membership plugins are off at that moment, so the pages they protect stay closed. On multisite only the site being restored shows it.
+
+### Changed: clearer progress and errors
+
+- The restore screen asks for progress one request at a time. On a busy server the requests no longer pile up and slow the restore down.
+- When a site stops answering during a restore, the message shows the last answer of the server, for example HTTP 500.
+
 ## [1.6.7] - 2026-12-28
 
 ### Fixed: Google Drive backups stopping on other sites
